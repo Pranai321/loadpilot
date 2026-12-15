@@ -27,7 +27,6 @@ uncertain goes to a human review queue; the agent never acts on its own when uns
 - frontend/ — Next.js app; frontend/src/lib/api.ts is the only place that calls fetch
 - evals/ — model comparison: sample emails, scripts, results
 - docs/decisions/ — tradeoff memos, written for non-engineers
-- docs/learn/ — reading guide; docs/learn/examples/ holds the explanation-file format examples
 
 ## Commands
 Database (from repo root):
@@ -74,10 +73,3 @@ Frontend (from frontend/):
 - Never weaken or delete tests to make them pass
 - Before finishing: run tests and lint for every part you changed, and fix failures
 - One feature per branch (feat/<name>); build only what the current task asks for
-
-## Learning mode: the developer is new to Python. After every task:
-  1. For every code and config file added or changed, write or update an explanation file next to it, named after the file plus .md (main.py -> main.py.md). Start with one sentence on what the file is for. Then go through every line in order: line number, the exact code, what it does, how it works (including Python syntax), and where useful when it runs and what uses it. End with "Order of events": the order in which the lines run. Skip generated files (.venv, node_modules, lock files, caches).
-     Write explanation files as plain text that is easy to read raw: no **, ##, backticks, code fences or bullets. Put a line of dashes between sections. For each line: "Line N", the code indented by 4 spaces, one sentence on what it does, then the details. Explain the parts of the code as aligned rows (part, then meaning), and use short labels such as Why:, Runs: and Used by:. Use docs/learn/examples/.gitignore.md and docs/learn/examples/main.py.md as examples.
-  2. Keep line numbers and code in the explanation identical to the code file; update both in the same task.
-  3. Update docs/learn/README.md, the reading guide: list every code and config file in the order to read them, so each file only uses ideas explained in files listed before it. Keep it a plain numbered list of file paths grouped by topic, easy to read as raw text: no links, descriptions, tables, ## or **. After each path, list the numbers of the files to read first (needs 2, 5). Mark files added in the latest step with 🆕, and older files whose code or explanation was edited in it with ✏️. Clear the marks from earlier steps. Do not list docs/learn/examples.
-  Do not write one long learn doc per step. Keep code comments short; put explanations in the .md files.
