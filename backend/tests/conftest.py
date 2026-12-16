@@ -56,3 +56,20 @@ async def client(session: AsyncSession) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=transport, base_url="http://test") as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+async def sign_up_org(client: AsyncClient, name: str, email: str) -> dict[str, str]:
+    """Create an organization and return the headers that log its user in."""
+    body = {"organization_name": name, "email": email, "password": "correct-horse"}
+    response = await client.post("/api/auth/signup", json=body)
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+@pytest.fixture
+async def org_a(client: AsyncClient) -> dict[str, str]:
+    return await sign_up_org(client, "Org A", "ana@org-a.example")
+
+
+@pytest.fixture
+async def org_b(client: AsyncClient) -> dict[str, str]:
+    return await sign_up_org(client, "Org B", "ben@org-b.example")
