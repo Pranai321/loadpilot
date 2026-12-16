@@ -1,1 +1,129 @@
-# loadpilot
+# LoadPilot
+
+A multi-tenant backend for freight brokerages, with a planned AI agent that reads carrier emails and drafts replies based on each brokerage's rate rules.
+
+## Status
+
+- ✅ Postgres 16 in Docker Compose, async FastAPI, `/api/health` that queries the database
+- ✅ Tenant-scoped data model (organizations, users, carriers, loads) with Alembic migrations
+- ✅ JWT auth: signup, login, `/me`; Argon2 password hashing
+- ⏳ Load and carrier APIs with tenant isolation tests
+- ⏳ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
+- ⏳ Model comparison (OpenAI vs Gemini on quality, latency, cost) with a tradeoff memo
+- ⏳ Next.js review queue page, GitHub Actions CI, deploy to GCP Cloud Run + Cloud SQL
+
+✅ done, ⏳ planned
+
+## Architecture
+
+Solid lines exist today. Dashed lines are planned.
+
+```mermaid
+flowchart LR
+    client[Client] --> api[FastAPI]
+    api --> db[(Postgres 16)]
+    api -.-> agent["AI email agent (planned)"]
+    agent -.-> queue["Human review queue (planned)"]
+
+    classDef planned stroke-dasharray: 5 5
+    class agent,queue planned
+```
+
+## Design decisions
+
+**Tenant isolation**
+- `org_id` comes only from the signed JWT, never from the request.
+- Every tenant table has an indexed `org_id`.
+- Uniqueness is per tenant: two brokerages can use the same load `reference_number` or carrier `mc_number`.
+- A composite foreign key means a load can only reference a carrier from the same organization. The database enforces this, not just the app.
+
+**Data integrity**
+- Money is stored as `Numeric(10, 2)`, not floating point.
+- A `CHECK` constraint limits load status to `open`, `covered`, `delivered` or `cancelled`.
+- The schema changes only through Alembic migrations.
+
+**Auth**
+- Login returns the same 401 for an unknown email and a wrong password, so a failed login does not show whether the email exists.
+
+**Testing**
+- Tests run the real migrations against a separate test database. They refuse to run against the development database.
+
+## Tech stack
+
+- **API:** Python 3.12, FastAPI (async), Pydantic v2
+- **Database:** PostgreSQL 16, SQLAlchemy 2.0 (async, asyncpg), Alembic
+- **Auth:** JWT (PyJWT), Argon2 (pwdlib)
+- **Tests and lint:** pytest, httpx, ruff
+- **Local infrastructure:** Docker Compose (Postgres only)
+
+## Run it locally
+
+You need Docker and Python 3.12.
+
+**1. Create the config file** (from the repo root)
+
+```bash
+cp .env.example .env
+python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Edit `.env`:
+- Set `JWT_SECRET_KEY` to the value printed above.
+- Replace `change-me` with one password in `POSTGRES_PASSWORD`, `DATABASE_URL` and `TEST_DATABASE_URL`. Use only letters and numbers, because it is part of a URL.
+
+**2. Start Postgres** (from the repo root)
+
+```bash
+docker compose up -d --wait
+```
+
+This starts Postgres on port 5433. The first start also creates the test database.
+
+**3. Install, migrate and run**
+
+```bash
+cd backend
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-dev.txt
+alembic upgrade head
+uvicorn app.main:app --reload --port 8000
+```
+
+Open http://localhost:8000/docs for the interactive API docs.
+
+### Tests and lint
+
+Run these from `backend/` with the virtual environment active and Postgres running:
+
+```bash
+pytest
+ruff check . && ruff format --check .
+```
+
+## API so far
+
+| Method | Path | Auth | What it does |
+| --- | --- | --- | --- |
+| GET | `/api/health` | No | Queries the database; returns 200, or 503 if it is unreachable |
+| POST | `/api/auth/signup` | No | Creates an organization and its first user; returns a token |
+| POST | `/api/auth/login` | No | Takes form fields `username` (the email) and `password`; returns a token |
+| GET | `/api/auth/me` | Bearer token | Returns the logged-in user's id, email and `org_id` |
+
+## Project structure
+
+```text
+loadpilot/
+├── docker-compose.yml    Postgres service
+├── .env.example          config template
+├── db/init/              creates the test database on first start
+└── backend/
+    ├── app/
+    │   ├── main.py       FastAPI app and health check
+    │   ├── api/          routes
+    │   ├── core/         settings, database session, security
+    │   ├── models/       SQLAlchemy tables
+    │   └── schemas/      Pydantic request and response models
+    ├── alembic/          migrations
+    └── tests/            pytest suite
+```
