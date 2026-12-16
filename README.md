@@ -1,5 +1,7 @@
 # LoadPilot
 
+[![CI](https://github.com/Pranai321/loadpilot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pranai321/loadpilot/actions/workflows/ci.yml)
+
 A multi-tenant backend for freight brokerages, with a planned AI agent that reads carrier emails and drafts replies based on each brokerage's rate rules.
 
 ## Status
@@ -8,9 +10,10 @@ A multi-tenant backend for freight brokerages, with a planned AI agent that read
 - ✅ Tenant-scoped data model (organizations, users, carriers, loads) with Alembic migrations
 - ✅ JWT auth: signup, login, `/me`; Argon2 password hashing
 - ✅ Load and carrier APIs with tenant isolation tests
+- ✅ GitHub Actions CI (lint + tests on every PR)
 - ⏳ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
 - ⏳ Model comparison (OpenAI vs Gemini on quality, latency, cost) with a tradeoff memo
-- ⏳ Next.js review queue page, GitHub Actions CI, deploy to GCP Cloud Run + Cloud SQL
+- ⏳ Next.js review queue page, deploy to GCP Cloud Run + Cloud SQL
 
 ✅ done, ⏳ planned
 
