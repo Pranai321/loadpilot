@@ -6,13 +6,15 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api import auth
+from app.api import auth, carriers, loads
 from app.core.db import get_session
 
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="LoadPilot API")
 app.include_router(auth.router)
+app.include_router(carriers.router)
+app.include_router(loads.router)
 
 
 @app.get("/api/health")

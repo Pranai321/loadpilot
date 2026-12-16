@@ -7,7 +7,7 @@ A multi-tenant backend for freight brokerages, with a planned AI agent that read
 - ✅ Postgres 16 in Docker Compose, async FastAPI, `/api/health` that queries the database
 - ✅ Tenant-scoped data model (organizations, users, carriers, loads) with Alembic migrations
 - ✅ JWT auth: signup, login, `/me`; Argon2 password hashing
-- ⏳ Load and carrier APIs with tenant isolation tests
+- ✅ Load and carrier APIs with tenant isolation tests
 - ⏳ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
 - ⏳ Model comparison (OpenAI vs Gemini on quality, latency, cost) with a tradeoff memo
 - ⏳ Next.js review queue page, GitHub Actions CI, deploy to GCP Cloud Run + Cloud SQL
@@ -109,6 +109,16 @@ ruff check . && ruff format --check .
 | POST | `/api/auth/signup` | No | Creates an organization and its first user; returns a token |
 | POST | `/api/auth/login` | No | Takes form fields `username` (the email) and `password`; returns a token |
 | GET | `/api/auth/me` | Bearer token | Returns the logged-in user's id, email and `org_id` |
+| POST | `/api/carriers` | Bearer token | Creates a carrier; 409 if the MC number is already used in the organization |
+| GET | `/api/carriers` | Bearer token | Lists carriers; optional `limit` and `offset` |
+| GET | `/api/carriers/{id}` | Bearer token | Returns one carrier |
+| PATCH | `/api/carriers/{id}` | Bearer token | Changes only the fields sent |
+| DELETE | `/api/carriers/{id}` | Bearer token | Deletes a carrier; its loads stay, without a carrier |
+| POST | `/api/loads` | Bearer token | Creates a load; 409 if the reference number is already used in the organization |
+| GET | `/api/loads` | Bearer token | Lists loads; optional `status`, `limit` and `offset` |
+| GET | `/api/loads/{id}` | Bearer token | Returns one load |
+| PATCH | `/api/loads/{id}` | Bearer token | Changes only the fields sent |
+| DELETE | `/api/loads/{id}` | Bearer token | Deletes a load |
 
 ## Project structure
 
