@@ -5,10 +5,13 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.core.config import settings
+from app.core.db import get_session
+from app.main import app
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
@@ -43,3 +46,13 @@ async def session(migrated_database_url: str) -> AsyncIterator[AsyncSession]:
             yield test_session
         await transaction.rollback()
     await engine.dispose()
+
+
+@pytest.fixture
+async def client(session: AsyncSession) -> AsyncIterator[AsyncClient]:
+    """Give a test an HTTP client whose requests use the rolled-back test session."""
+    app.dependency_overrides[get_session] = lambda: session
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
