@@ -122,6 +122,9 @@ ruff check . && ruff format --check .
 | GET | `/api/loads/{id}` | Bearer token | Returns one load |
 | PATCH | `/api/loads/{id}` | Bearer token | Changes only the fields sent |
 | DELETE | `/api/loads/{id}` | Bearer token | Deletes a load |
+| POST | `/api/emails` | Bearer token | Stores an inbound carrier email with status `pending`; stands in for a real mail webhook |
+| GET | `/api/emails` | Bearer token | Lists emails, newest first; optional `status`, `limit` and `offset` |
+| GET | `/api/emails/{id}` | Bearer token | Returns one email with its agent results and LLM calls |
 
 ## Project structure
 

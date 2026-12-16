@@ -1,0 +1,64 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Numeric,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.models.base import Base
+from app.models.llm_call import LlmCall
+
+
+class InboundEmail(Base):
+    __tablename__ = "inbound_emails"
+    __table_args__ = (
+        UniqueConstraint("org_id", "id"),
+        CheckConstraint(
+            "status IN ('pending', 'drafted', 'needs_review', 'approved', 'rejected')",
+            name="status",
+        ),
+        CheckConstraint("decision IN ('accept', 'counter', 'decline')", name="decision"),
+        ForeignKeyConstraint(
+            ["org_id", "carrier_id"],
+            ["carriers.org_id", "carriers.id"],
+            ondelete="SET NULL (carrier_id)",
+        ),
+        ForeignKeyConstraint(
+            ["org_id", "load_id"],
+            ["loads.org_id", "loads.id"],
+            ondelete="SET NULL (load_id)",
+        ),
+        Index(None, "org_id", "status"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), index=True
+    )
+    from_email: Mapped[str]
+    subject: Mapped[str]
+    body: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    status: Mapped[str] = mapped_column(server_default="pending")
+
+    # Filled in by the AI agent.
+    carrier_id: Mapped[int | None]
+    load_id: Mapped[int | None]
+    offered_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    decision: Mapped[str | None]
+    counter_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
+    draft_reply: Mapped[str | None] = mapped_column(Text)
+    review_reason: Mapped[str | None] = mapped_column(Text)
+
+    llm_calls: Mapped[list[LlmCall]] = relationship(viewonly=True, order_by=LlmCall.id)
