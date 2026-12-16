@@ -20,6 +20,7 @@ class Load(Base):
     __tablename__ = "loads"
     __table_args__ = (
         UniqueConstraint("org_id", "reference_number"),
+        UniqueConstraint("org_id", "id"),
         CheckConstraint("status IN ('open', 'covered', 'delivered', 'cancelled')", name="status"),
         ForeignKeyConstraint(
             ["org_id", "carrier_id"],
