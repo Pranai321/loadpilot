@@ -53,6 +53,7 @@ flowchart LR
 - Every model output is parsed with Pydantic and checked against the email: the offered rate and the load number must appear in it. Invalid output gets one retry with the error, then goes to the human review queue.
 - An unknown load or sender, low confidence, a provider error or too many steps also go to review, with a reason. Nothing is sent automatically.
 - Tools are bound to the email's organization in code: the model never supplies `org_id` and never sees a load's maximum rate.
+- A human approves or rejects every draft, and the app records who did it and when.
 
 **Testing**
 - Tests run the real migrations against a separate test database. They refuse to run against the development database.
@@ -132,6 +133,8 @@ ruff check . && ruff format --check .
 | GET | `/api/emails` | Bearer token | Lists emails, newest first; optional `status`, `limit` and `offset` |
 | GET | `/api/emails/{id}` | Bearer token | Returns one email with its agent results and LLM calls |
 | POST | `/api/emails/{id}/process` | Bearer token | Runs the AI agent on a `pending` email: stores a draft or sends it to review; 409 if not pending, 503 if OpenAI is not configured |
+| POST | `/api/emails/{id}/approve` | Bearer token | Approves a `drafted` or `needs_review` email; optional `reply_text` replaces the draft; 422 if there is no draft and no `reply_text`, 409 if not awaiting review. Nothing is sent |
+| POST | `/api/emails/{id}/reject` | Bearer token | Rejects a `drafted` or `needs_review` email with a required `reason`; 409 if not awaiting review |
 
 ## Project structure
 

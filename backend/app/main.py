@@ -2,16 +2,26 @@ import logging
 from typing import Annotated
 
 from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import auth, carriers, emails, loads
+from app.core.config import settings
 from app.core.db import get_session
 
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="LoadPilot API")
+# The frontend sends a bearer token, not cookies, so credentials stay off.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 app.include_router(auth.router)
 app.include_router(carriers.router)
 app.include_router(loads.router)

@@ -37,6 +37,11 @@ class InboundEmail(Base):
             ["loads.org_id", "loads.id"],
             ondelete="SET NULL (load_id)",
         ),
+        ForeignKeyConstraint(
+            ["org_id", "reviewed_by_user_id"],
+            ["users.org_id", "users.id"],
+            ondelete="SET NULL (reviewed_by_user_id)",
+        ),
         Index(None, "org_id", "status"),
     )
 
@@ -60,5 +65,10 @@ class InboundEmail(Base):
     counter_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 2))
     draft_reply: Mapped[str | None] = mapped_column(Text)
     review_reason: Mapped[str | None] = mapped_column(Text)
+
+    # Filled in when a human approves or rejects the email.
+    reviewed_by_user_id: Mapped[int | None]
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
 
     llm_calls: Mapped[list[LlmCall]] = relationship(viewonly=True, order_by=LlmCall.id)
