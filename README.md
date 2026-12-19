@@ -11,7 +11,7 @@ A multi-tenant backend for freight brokerages, with a planned AI agent that read
 - ✅ JWT auth: signup, login, `/me`; Argon2 password hashing
 - ✅ Load and carrier APIs with tenant isolation tests
 - ✅ GitHub Actions CI (lint + tests on every PR)
-- ⏳ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
+- ✅ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
 - ⏳ Model comparison (OpenAI vs Gemini on quality, latency, cost) with a tradeoff memo
 - ⏳ Next.js review queue page, deploy to GCP Cloud Run + Cloud SQL
 
@@ -47,6 +47,12 @@ flowchart LR
 
 **Auth**
 - Login returns the same 401 for an unknown email and a wrong password, so a failed login does not show whether the email exists.
+
+**AI agent**
+- The LLM only looks things up and drafts. Accept, counter or decline comes from plain Python rate rules, and the agent's answer must match them.
+- Every model output is parsed with Pydantic and checked against the email: the offered rate and the load number must appear in it. Invalid output gets one retry with the error, then goes to the human review queue.
+- An unknown load or sender, low confidence, a provider error or too many steps also go to review, with a reason. Nothing is sent automatically.
+- Tools are bound to the email's organization in code: the model never supplies `org_id` and never sees a load's maximum rate.
 
 **Testing**
 - Tests run the real migrations against a separate test database. They refuse to run against the development database.
@@ -125,6 +131,7 @@ ruff check . && ruff format --check .
 | POST | `/api/emails` | Bearer token | Stores an inbound carrier email with status `pending`; stands in for a real mail webhook |
 | GET | `/api/emails` | Bearer token | Lists emails, newest first; optional `status`, `limit` and `offset` |
 | GET | `/api/emails/{id}` | Bearer token | Returns one email with its agent results and LLM calls |
+| POST | `/api/emails/{id}/process` | Bearer token | Runs the AI agent on a `pending` email: stores a draft or sends it to review; 409 if not pending, 503 if OpenAI is not configured |
 
 ## Project structure
 
