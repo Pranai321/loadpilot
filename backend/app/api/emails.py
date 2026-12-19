@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -12,9 +13,18 @@ from app.core.db import get_session
 from app.core.security import CurrentUser, get_current_user
 from app.models import InboundEmail
 from app.schemas.carrier import MAX_INTEGER, RowId
-from app.schemas.email import EmailCreate, EmailDetail, EmailRead, EmailStatus
+from app.schemas.email import (
+    EmailApprove,
+    EmailCreate,
+    EmailDetail,
+    EmailRead,
+    EmailReject,
+    EmailStatus,
+)
 
 router = APIRouter(prefix="/api/emails", tags=["emails"])
+
+REVIEWABLE_STATUSES = ("drafted", "needs_review")
 
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 CurrentUserDep = Annotated[CurrentUser, Depends(get_current_user)]
@@ -81,5 +91,57 @@ async def process(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is not pending")
 
     await process_email(session, email, llm_client)
+    await session.commit()
+    return await get_email(email_id, session, current_user)
+
+
+async def get_email_for_review(
+    session: AsyncSession, current_user: CurrentUser, email_id: int
+) -> InboundEmail:
+    """Lock the email so two reviewers cannot both decide it, and check it awaits review."""
+    query = org_email_query(current_user.org_id, email_id).with_for_update()
+    email = (await session.execute(query)).scalar_one_or_none()
+    if email is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Email not found")
+    if email.status not in REVIEWABLE_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Email is not awaiting review"
+        )
+    return email
+
+
+def record_review(email: InboundEmail, current_user: CurrentUser, new_status: str) -> None:
+    email.status = new_status
+    email.reviewed_by_user_id = current_user.id
+    email.reviewed_at = datetime.now(UTC)
+
+
+@router.post("/{email_id}/approve", response_model=EmailDetail)
+async def approve(
+    email_id: RowId, data: EmailApprove, session: SessionDep, current_user: CurrentUserDep
+) -> InboundEmail:
+    """Record that a human approved the reply, optionally edited. Nothing is sent."""
+    email = await get_email_for_review(session, current_user, email_id)
+    if data.reply_text is not None:
+        email.draft_reply = data.reply_text
+    if email.draft_reply is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Email has no draft reply; send reply_text",
+        )
+
+    record_review(email, current_user, "approved")
+    await session.commit()
+    return await get_email(email_id, session, current_user)
+
+
+@router.post("/{email_id}/reject", response_model=EmailDetail)
+async def reject(
+    email_id: RowId, data: EmailReject, session: SessionDep, current_user: CurrentUserDep
+) -> InboundEmail:
+    """Record that a human rejected the draft. The agent's review_reason is kept."""
+    email = await get_email_for_review(session, current_user, email_id)
+    email.rejection_reason = data.reason
+    record_review(email, current_user, "rejected")
     await session.commit()
     return await get_email(email_id, session, current_user)

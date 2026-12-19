@@ -27,6 +27,21 @@ class EmailCreate(BaseModel):
     body: Annotated[NonBlankText, NoNul]
 
 
+def blank_to_none(text: str | None) -> str | None:
+    """A reply that is empty after stripping counts as no reply."""
+    if text is None:
+        return None
+    return text.strip() or None
+
+
+class EmailApprove(BaseModel):
+    reply_text: Annotated[Annotated[str, NoNul] | None, AfterValidator(blank_to_none)] = None
+
+
+class EmailReject(BaseModel):
+    reason: Annotated[NonBlankText, NoNul]
+
+
 class EmailRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -36,6 +51,9 @@ class EmailRead(BaseModel):
     body: str
     received_at: datetime
     status: EmailStatus
+    reviewed_by_user_id: int | None
+    reviewed_at: datetime | None
+    rejection_reason: str | None
 
 
 class LlmCallRead(BaseModel):

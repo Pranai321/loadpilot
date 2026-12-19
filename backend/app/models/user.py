@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, func
+from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -8,6 +8,8 @@ from app.models.base import Base
 
 class User(Base):
     __tablename__ = "users"
+    # Lets inbound_emails reference a reviewer from the same organization.
+    __table_args__ = (UniqueConstraint("org_id", "id"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     org_id: Mapped[int] = mapped_column(

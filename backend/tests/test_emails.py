@@ -39,7 +39,13 @@ async def test_create_email(client: AsyncClient, org_a: dict[str, str]) -> None:
     email = response.json()
     assert email.pop("id") > 0
     assert email.pop("received_at")
-    assert email == {**EMAIL, "status": "pending"}
+    assert email == {
+        **EMAIL,
+        "status": "pending",
+        "reviewed_by_user_id": None,
+        "reviewed_at": None,
+        "rejection_reason": None,
+    }
 
 
 async def test_sender_cannot_set_status_or_agent_results(

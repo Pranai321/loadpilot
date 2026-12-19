@@ -19,5 +19,8 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_model: str | None = None
 
+    # Browser origins allowed to call the API (the Next.js frontend).
+    cors_origins: list[str] = ["http://localhost:3000"]
+
 
 settings = Settings()
