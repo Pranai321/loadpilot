@@ -15,5 +15,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
 
+    # Optional: without them the agent endpoint returns 503. Tests never need them.
+    openai_api_key: str | None = None
+    openai_model: str | None = None
+
 
 settings = Settings()
