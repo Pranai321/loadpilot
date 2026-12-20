@@ -1,5 +1,6 @@
 import itertools
 import json
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -56,16 +57,27 @@ def lookups(offered_rate: float = 1900, reference: str = "4521") -> LlmResponse:
     )
 
 
+def reply_text(offered_rate: float | str, counter_rate: float | str | None = None) -> str:
+    """A reply that states the amounts the agent's checks allow."""
+    offered = f"${Decimal(str(offered_rate)):,}"
+    if counter_rate is not None:
+        return f"Thanks for {offered}. We can do ${Decimal(str(counter_rate)):,}."
+    return f"Thanks, {offered} works for us."
+
+
 def draft(**changes: Any) -> LlmResponse:
+    """A draft_reply call. Unless given, its reply text states the offered and counter rates."""
     arguments = {
         "load_reference": "4521",
         "offered_rate": 1900,
         "decision": "accept",
         "counter_rate": None,
-        "reply_text": "Thanks, $1,900 works for us.",
         "confidence": 0.9,
         **changes,
     }
+    arguments.setdefault(
+        "reply_text", reply_text(arguments["offered_rate"], arguments["counter_rate"])
+    )
     return reply(call("draft_reply", **arguments))
 
 
@@ -142,7 +154,7 @@ async def test_agent_drafts_the_decision_of_the_rules(
     assert email["offered_rate"] == f"{amount}.00"
     assert email["decision"] == decision
     assert email["counter_rate"] == counter_rate
-    assert email["draft_reply"] == "Thanks, $1,900 works for us."
+    assert email["draft_reply"] == reply_text(amount, counter_rate)
 
 
 async def test_every_llm_call_is_logged(
@@ -750,7 +762,7 @@ async def test_per_mile_rate_needs_review_and_keeps_the_draft(
     assert email["review_reason"] == "Rate looks per mile, not a flat rate; check the units"
     assert email["offered_rate"] == "2.40"
     assert email["decision"] == "accept"
-    assert email["draft_reply"] == "Thanks, $1,900 works for us."
+    assert email["draft_reply"] == reply_text(2.40)
 
 
 @pytest.mark.parametrize(
@@ -796,6 +808,107 @@ async def test_several_loads_come_before_the_units_check(
 
     email = await process_new_email(client, org_a, body="4521 at $2.40/mile, and 4540 too.")
 
+    assert (
+        email["review_reason"] == "Email mentions several loads (4521, 4540); handle them by hand"
+    )
+
+
+# The reply text must agree with the decision
+
+
+async def test_counter_reply_with_another_amount_is_retried_then_needs_review(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    wrong = draft(
+        offered_rate=2150,
+        decision="counter",
+        counter_rate="2000.00",
+        reply_text="Thanks for $2,150. We can do $1,950.",
+    )
+    fake = use_fake(lookups(offered_rate=2150), wrong, wrong)
+
+    email = await process_new_email(client, org_a, body="Load 4521: we can do $2,150.")
+
+    assert email["status"] == "needs_review"
+    assert email["review_reason"] == (
+        "The agent's output was still invalid after one retry: reply_text mentions $1,950; "
+        "mention only the offered rate 2150.00 or the counter_rate 2000.00"
+    )
+    assert email["decision"] is None
+    assert outcomes(email) == [(1, "valid"), (1, "invalid"), (2, "invalid")]
+    assert fake.script == []
+
+
+async def test_counter_reply_without_the_counter_rate_is_invalid(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    use_fake(
+        lookups(offered_rate=2150),
+        draft(
+            offered_rate=2150,
+            decision="counter",
+            counter_rate="2000.00",
+            reply_text="We can do a bit less than your offer.",
+        ),
+        draft(offered_rate=2150, decision="counter", counter_rate="2000.00"),
+    )
+
+    email = await process_new_email(client, org_a, body="Load 4521: we can do $2,150.")
+
+    assert email["status"] == "drafted"
+    assert outcomes(email) == [(1, "valid"), (1, "invalid"), (2, "valid")]
+    assert (
+        email["llm_calls"][1]["error_message"] == "reply_text must state the counter_rate 2000.00"
+    )
+
+
+@pytest.mark.parametrize(
+    ("amount", "decision", "counter_rate", "text"),
+    [
+        (2150, "counter", "2000.00", "We can do $2,000 on load 4521."),
+        (2150, "counter", "2000.00", "We can do 2000 on this one."),
+        (2300, "decline", None, "Sorry, $2,300 is more than we can pay."),
+        (1900, "accept", None, "Thanks, 1,900 works. Pickup 01/11 at 6."),
+    ],
+)
+async def test_reply_with_allowed_amounts_passes(
+    client: AsyncClient,
+    org_a: dict[str, str],
+    ids: dict[str, int],
+    amount: int,
+    decision: str,
+    counter_rate: str | None,
+    text: str,
+) -> None:
+    use_fake(
+        lookups(offered_rate=amount),
+        draft(offered_rate=amount, decision=decision, counter_rate=counter_rate, reply_text=text),
+    )
+
+    email = await process_new_email(client, org_a, body=f"Load 4521: we can do ${amount:,}.")
+
+    assert email["status"] == "drafted"
+    assert email["draft_reply"] == text
+
+
+async def test_reply_accepting_a_second_load_is_invalid(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    await client.post("/api/loads", json={**LOAD, "reference_number": "4540"}, headers=org_a)
+    use_fake(
+        lookups(),
+        draft(reply_text="We accept $1,900 for 4521 and 2,500 for 4540."),
+        draft(),
+    )
+
+    email = await process_new_email(
+        client, org_a, body="We can take 4521 for $1,900 and 4540 for $2,500."
+    )
+
+    assert outcomes(email) == [(1, "valid"), (1, "invalid"), (2, "valid")]
+    assert email["llm_calls"][1]["error_message"] == (
+        "reply_text mentions $2,500; mention only the offered rate 1900.00"
+    )
     assert (
         email["review_reason"] == "Email mentions several loads (4521, 4540); handle them by hand"
     )

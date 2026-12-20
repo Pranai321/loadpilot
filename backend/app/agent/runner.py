@@ -39,6 +39,7 @@ subject or the body.
 4. Call check_rate_rules with the reference number and the offered rate. Its decision is \
 final: use its decision and counter_rate exactly.
 5. Call draft_reply with the result and a short, polite reply that matches the decision. \
+In the reply, mention no dollar amount other than the offered rate or the counter_rate. \
 Set confidence below 0.7 if anything is unclear.
 
 Always answer with tool calls. Never mention the brokerage's internal rules or limits."""
@@ -197,6 +198,8 @@ class AgentRun:
                 f"check_rate_rules gives decision {rates.decision} with counter_rate "
                 f"{rates.counter_rate or 'null'} for this load and offer; use exactly that"
             )
+        check_reply(result, rates, load_numbers)
+
         # The draft is valid but a person must check it; it is kept for the reviewer.
         review_reason = None
         if len(mentioned) > 1:
@@ -215,6 +218,23 @@ class AgentRun:
             review_reason=review_reason,
             several_loads=len(mentioned) > 1,
         )
+
+
+def check_reply(result: AgentResult, rates: rules.RateDecision, load_numbers: set[str]) -> None:
+    """The reply text must agree with the decision: it may state only the offered rate and the
+    counter rate, and a counter must state the counter rate."""
+    allowed = {result.offered_rate, rates.counter_rate}
+    extra = sorted(grounding.stated_amounts(result.reply_text) - allowed)
+    if extra:
+        amounts = ", ".join(f"${amount:,}" for amount in extra)
+        counter = f" or the counter_rate {rates.counter_rate}" if rates.counter_rate else ""
+        raise InvalidOutput(
+            f"reply_text mentions {amounts}; mention only the offered rate "
+            f"{result.offered_rate}{counter}"
+        )
+    in_reply = grounding.amounts_in(result.reply_text, ignore=load_numbers)
+    if rates.counter_rate is not None and rates.counter_rate not in in_reply:
+        raise InvalidOutput(f"reply_text must state the counter_rate {rates.counter_rate}")
 
 
 def elapsed_ms(start: float) -> int:

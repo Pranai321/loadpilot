@@ -26,6 +26,16 @@ def amounts_in(text: str, ignore: Collection[str] = ()) -> set[Decimal]:
     return amounts
 
 
+def stated_amounts(text: str) -> set[Decimal]:
+    """The amounts written as money: with $ or a thousands comma, such as "$1,900" or "2,500".
+    Plain numbers are left out, since in a reply they are usually dates, times or load numbers."""
+    return {
+        value_of(match)
+        for match in AMOUNT.finditer(text)
+        if "$" in match.group(0) or "," in match.group(1)
+    }
+
+
 def value_of(match: re.Match[str]) -> Decimal:
     return Decimal(match.group(1).replace(",", "") + (match.group(2) or ""))
 
