@@ -1,12 +1,14 @@
 import json
-from collections.abc import Sequence
+import re
+from collections.abc import Iterable, Sequence
 from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import String, any_, bindparam, func, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent import rules
+from app.agent import grounding, rules
 from app.agent.llm import ToolDefinition
 from app.models import Carrier, InboundEmail, Load
 from app.schemas.carrier import NonBlankText
@@ -27,6 +29,30 @@ def drop_hash(reference: str) -> str:
 
 
 LoadReference = Annotated[NonBlankText, AfterValidator(drop_hash)]
+
+# Words carriers put before a load number: "LD-4521", "Load #4521", "load no. 4521", "No: 4521".
+# The prefix must end in a separator or be followed by a digit, so "LDN7" keeps its letters.
+REFERENCE_PREFIX = re.compile(
+    r"^(?:load\s*(?:no\b\.?|number\b|#)?|ld|no\b\.?)(?:[\s#.:-]+|(?=\d))", re.IGNORECASE
+)
+
+
+def normalize_reference(reference: str) -> str | None:
+    """The reference without a leading # or load prefix, or None if that changes nothing."""
+    normalized = REFERENCE_PREFIX.sub("", reference.strip().lstrip("#").strip()).strip()
+    return normalized if normalized and normalized != reference else None
+
+
+def reference_forms(references: Iterable[str]) -> set[str]:
+    """Each reference as written and normalized: "LD-4521" also gives "4521"."""
+    forms = set(references)
+    return forms | {form for ref in forms if (form := normalize_reference(ref)) is not None}
+
+
+def reference_candidates(text: str) -> set[str]:
+    """Every word of the text that could be a load reference, in the cases it may be stored in."""
+    words = set(re.findall(r"\w+(?:-\w+)*", text)) | set(re.findall(r"\w+", text))
+    return {form for word in words for form in (word, word.upper(), word.lower())}
 
 
 class ToolArguments(BaseModel):
@@ -110,10 +136,40 @@ class AgentTools:
         self.from_email = email.from_email
 
     async def load_by_reference(self, reference_number: str) -> Load | None:
-        query = select(Load).where(
-            Load.org_id == self.org_id, Load.reference_number == reference_number
+        """The exact reference wins, since some brokerages really use "LD-4521"; then the
+        reference without its prefix."""
+        for reference in (reference_number, normalize_reference(reference_number)):
+            if reference is None:
+                continue
+            query = select(Load).where(
+                Load.org_id == self.org_id, Load.reference_number == reference
+            )
+            load = (await self.session.execute(query)).scalar_one_or_none()
+            if load is not None:
+                return load
+        return None
+
+    async def loads_mentioned(self, text: str) -> list[str]:
+        """The references of this org's loads that the text mentions, sorted. One query."""
+        candidates = bindparam("candidates", sorted(reference_candidates(text)), ARRAY(String))
+        query = select(Load.reference_number).where(
+            Load.org_id == self.org_id, Load.reference_number == any_(candidates)
         )
-        return (await self.session.execute(query)).scalar_one_or_none()
+        found = set((await self.session.execute(query)).scalars().all())
+        spans = {ref: grounding.reference_spans(text, ref) for ref in found}
+
+        def inside_longer(ref: str, start: int, end: int) -> bool:
+            """True if this mention is part of a longer reference, like 4521 in LD-4521."""
+            return any(
+                len(other) > len(ref) and other_start <= start and end <= other_end
+                for other in found
+                for other_start, other_end in spans[other]
+            )
+
+        # A load counts only where it is mentioned on its own.
+        return sorted(
+            ref for ref in found if any(not inside_longer(ref, *span) for span in spans[ref])
+        )
 
     async def carriers_for_sender(self) -> Sequence[Carrier]:
         """At most two carriers: two means the address is shared, so the sender is unclear."""

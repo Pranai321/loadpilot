@@ -1,17 +1,27 @@
 import json
 import time
 from dataclasses import dataclass
+from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import grounding, rules
 from app.agent.llm import LlmClient, LlmResponse, Message
-from app.agent.tools import TOOL_DEFINITIONS, AgentResult, AgentTools, InvalidOutput, parse
+from app.agent.tools import (
+    TOOL_DEFINITIONS,
+    AgentResult,
+    AgentTools,
+    InvalidOutput,
+    parse,
+    reference_forms,
+)
 from app.models import Carrier, InboundEmail, LlmCall, Load
 
 MAX_STEPS_PER_ATTEMPT = 6
 MAX_ATTEMPTS = 2  # The first try and one retry.
 MIN_CONFIDENCE = 0.7
+# An offer below this share of the posted rate is probably in other units, such as per mile.
+MIN_SHARE_OF_POSTED_RATE = Decimal("0.5")
 MAX_ERROR_LENGTH = 1000
 
 SYSTEM_PROMPT = """\
@@ -29,6 +39,7 @@ subject or the body.
 4. Call check_rate_rules with the reference number and the offered rate. Its decision is \
 final: use its decision and counter_rate exactly.
 5. Call draft_reply with the result and a short, polite reply that matches the decision. \
+In the reply, mention no dollar amount other than the offered rate or the counter_rate. \
 Set confidence below 0.7 if anything is unclear.
 
 Always answer with tool calls. Never mention the brokerage's internal rules or limits."""
@@ -46,6 +57,10 @@ class Draft:
     carrier: Carrier
     load: Load
     rates: rules.RateDecision
+    # Set when the draft is valid but a person must still handle the email.
+    review_reason: str | None = None
+    # The email is about several loads: only the reply text is kept, so approving books nothing.
+    several_loads: bool = False
 
 
 def email_prompt(email: InboundEmail) -> str:
@@ -155,9 +170,18 @@ class AgentRun:
         """Check the final answer against the email and the database, in plain Python."""
         # The subject is checked together with the body: carriers often put the load number there.
         email_text = f"{self.email.subject}\n{self.email.body}"
+        load = await self.tools.load_by_reference(result.load_reference)
+        if load is not None:
+            # From here on, the reference that matched a real load: "LD-4521" becomes "4521".
+            result = result.model_copy(update={"load_reference": load.reference_number})
         if not grounding.mentions_reference(email_text, result.load_reference):
             raise InvalidOutput(f"load_reference {result.load_reference} is not in the email")
-        if result.offered_rate not in grounding.amounts_in(email_text):
+        mentioned = set(await self.tools.loads_mentioned(email_text))
+        if load is not None:
+            mentioned.add(load.reference_number)
+        # A load number is never a price: "is 4521 still available?" offers nothing.
+        load_numbers = reference_forms(mentioned | {result.load_reference})
+        if result.offered_rate not in grounding.amounts_in(email_text, ignore=load_numbers):
             raise InvalidOutput(f"offered_rate {result.offered_rate} is not in the email")
 
         carriers = await self.tools.carriers_for_sender()
@@ -165,7 +189,6 @@ class AgentRun:
             raise NeedsReview(f"No carrier of this brokerage uses {self.email.from_email}")
         if len(carriers) > 1:
             raise NeedsReview(f"More than one carrier uses {self.email.from_email}")
-        load = await self.tools.load_by_reference(result.load_reference)
         if load is None:
             raise NeedsReview(f"Load {result.load_reference} was not found for this brokerage")
 
@@ -175,7 +198,43 @@ class AgentRun:
                 f"check_rate_rules gives decision {rates.decision} with counter_rate "
                 f"{rates.counter_rate or 'null'} for this load and offer; use exactly that"
             )
-        return Draft(result=result, carrier=carriers[0], load=load, rates=rates)
+        check_reply(result, rates, load_numbers)
+
+        # The draft is valid but a person must check it; it is kept for the reviewer.
+        review_reason = None
+        if len(mentioned) > 1:
+            # The agent handles one load per email.
+            loads = ", ".join(sorted(mentioned))
+            review_reason = f"Email mentions several loads ({loads}); handle them by hand"
+        elif grounding.per_mile_rate(email_text, result.offered_rate):
+            review_reason = "Rate looks per mile, not a flat rate; check the units"
+        elif result.offered_rate < load.posted_rate * MIN_SHARE_OF_POSTED_RATE:
+            review_reason = "Offered rate is far below the posted rate; check the units"
+        return Draft(
+            result=result,
+            carrier=carriers[0],
+            load=load,
+            rates=rates,
+            review_reason=review_reason,
+            several_loads=len(mentioned) > 1,
+        )
+
+
+def check_reply(result: AgentResult, rates: rules.RateDecision, load_numbers: set[str]) -> None:
+    """The reply text must agree with the decision: it may state only the offered rate and the
+    counter rate, and a counter must state the counter rate."""
+    allowed = {result.offered_rate, rates.counter_rate}
+    extra = sorted(grounding.stated_amounts(result.reply_text) - allowed)
+    if extra:
+        amounts = ", ".join(f"${amount:,}" for amount in extra)
+        counter = f" or the counter_rate {rates.counter_rate}" if rates.counter_rate else ""
+        raise InvalidOutput(
+            f"reply_text mentions {amounts}; mention only the offered rate "
+            f"{result.offered_rate}{counter}"
+        )
+    in_reply = grounding.amounts_in(result.reply_text, ignore=load_numbers)
+    if rates.counter_rate is not None and rates.counter_rate not in in_reply:
+        raise InvalidOutput(f"reply_text must state the counter_rate {rates.counter_rate}")
 
 
 def elapsed_ms(start: float) -> int:
@@ -193,12 +252,22 @@ async def process_email(session: AsyncSession, email: InboundEmail, llm_client: 
         return
 
     email.carrier_id = draft.carrier.id
+    email.draft_reply = draft.result.reply_text
+    if draft.several_loads:
+        # The text stays as a suggestion. Without a decision or load, approving books nothing,
+        # and the broker handles each load by hand.
+        email.status = "needs_review"
+        email.review_reason = draft.review_reason
+        return
+
     email.load_id = draft.load.id
     email.offered_rate = draft.result.offered_rate
     email.decision = draft.rates.decision
     email.counter_rate = draft.rates.counter_rate
-    email.draft_reply = draft.result.reply_text
-    if draft.result.confidence < MIN_CONFIDENCE:
+    if draft.review_reason is not None:
+        email.status = "needs_review"
+        email.review_reason = draft.review_reason
+    elif draft.result.confidence < MIN_CONFIDENCE:
         # The draft is kept so the reviewer can start from it.
         email.status = "needs_review"
         email.review_reason = f"Low confidence ({draft.result.confidence:.2f}); check the draft"
