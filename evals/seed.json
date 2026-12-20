@@ -1,0 +1,14 @@
+{
+  "organization": "Summit Freight Brokerage",
+  "carriers": [
+    {"name": "Blue Ridge Trucking", "mc_number": "MC100001", "email": "dispatch@blueridge.example"},
+    {"name": "Lone Star Haulers", "mc_number": "MC100002", "email": "ops@lonestar.example"},
+    {"name": "Prairie Line Transport", "mc_number": "MC100003", "email": "maria@prairieline.example"}
+  ],
+  "loads": [
+    {"reference_number": "4521", "origin": "Dallas, TX", "destination": "Atlanta, GA", "pickup_date": "2027-01-11", "posted_rate": "1800.00", "max_rate": "2000.00", "status": "open"},
+    {"reference_number": "4522", "origin": "Memphis, TN", "destination": "Charlotte, NC", "pickup_date": "2027-01-12", "posted_rate": "1800.00", "max_rate": "1850.00", "status": "open"},
+    {"reference_number": "4530", "origin": "Houston, TX", "destination": "New Orleans, LA", "pickup_date": "2027-01-12", "posted_rate": "1500.00", "max_rate": "1700.00", "status": "covered"},
+    {"reference_number": "4540", "origin": "Chicago, IL", "destination": "Denver, CO", "pickup_date": "2027-01-14", "posted_rate": "2400.00", "max_rate": "2600.00", "status": "open"}
+  ]
+}
