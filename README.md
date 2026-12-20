@@ -14,6 +14,7 @@ A multi-tenant backend for freight brokerages, with a planned AI agent that read
 - ✅ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
 - ✅ Next.js review queue (login, process, approve/reject)
 - ✅ Broker workspace: dashboard, loads and carriers pages
+- ✅ Model comparison harness (evals/)
 - ⏳ Model comparison (OpenAI vs Gemini on quality, latency, cost) with a tradeoff memo
 - ⏳ Deploy to GCP Cloud Run + Cloud SQL
 
@@ -115,6 +116,8 @@ npm run dev
 ```
 
 Open http://localhost:3000 and log in with a user created through `/api/auth/signup`.
+
+**Run the model comparison** (from the repo root; calls OpenAI and costs money): `backend/.venv/bin/python evals/run_comparison.py --models gpt-5.6-luna gpt-5.6-terra --runs 3`
 
 ### Tests and lint
 
