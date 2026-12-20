@@ -22,20 +22,28 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=Fals
 
 @dataclass(frozen=True)
 class CurrentUser:
+    """The logged-in user's identity, passed to endpoints. Frozen so it cannot be changed."""
+
     id: int
     org_id: int
     email: str
 
 
 def hash_password(password: str) -> str:
+    """Hash a plain-text password with Argon2, so the real password is never stored."""
     return password_hasher.hash(password)
 
 
 def verify_password(password: str, hashed_password: str) -> bool:
+    """Return True if the plain-text password matches the stored hash. Used at login."""
     return password_hasher.verify(password, hashed_password)
 
 
 def create_access_token(user_id: int, org_id: int) -> str:
+    """Create a signed JWT holding the user's id and org_id.
+
+    The token expires after settings.access_token_expire_minutes.
+    """
     expires_at = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
     payload = {"sub": str(user_id), "org_id": org_id, "exp": expires_at}
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
@@ -45,7 +53,12 @@ async def get_current_user(
     token: Annotated[str | None, Depends(oauth2_scheme)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> CurrentUser:
-    """Return the logged-in user. This is the only place org_id comes from."""
+    """Return the logged-in user. This is the only place org_id comes from.
+
+    Checks the JWT's signature, expiry and required fields, then loads the user
+    from the database. Raises the same 401 if the token is missing or invalid,
+    the user no longer exists, or the token's org_id does not match the user's.
+    """
     credentials_error = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
