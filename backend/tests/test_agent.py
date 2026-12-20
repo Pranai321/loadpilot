@@ -633,7 +633,7 @@ async def test_prefixed_reference_never_finds_another_orgs_load(
     assert tool_results(fake.requests[1])[0] == '{"found": false}'
 
 
-async def test_email_about_two_loads_needs_review_and_keeps_the_draft(
+async def test_email_about_two_loads_keeps_only_the_draft_text(
     client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
 ) -> None:
     await client.post("/api/loads", json={**LOAD, "reference_number": "4540"}, headers=org_a)
@@ -647,9 +647,50 @@ async def test_email_about_two_loads_needs_review_and_keeps_the_draft(
     assert (
         email["review_reason"] == "Email mentions several loads (4521, 4540); handle them by hand"
     )
-    assert email["load_id"] == ids["load_id"]
-    assert email["decision"] == "accept"
     assert email["draft_reply"] == "Thanks, $1,900 works for us."
+    assert email["carrier_id"] == ids["carrier_id"]
+    assert email["load_id"] is None
+    assert email["decision"] is None
+    assert email["offered_rate"] is None
+    assert email["counter_rate"] is None
+
+
+async def test_approving_an_email_about_two_loads_books_nothing(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    await client.post("/api/loads", json={**LOAD, "reference_number": "4540"}, headers=org_a)
+    use_fake(lookups(), draft(confidence=1.0))
+    email = await process_new_email(
+        client, org_a, body="We can take 4521 for $1,900 and 4540 for $2,500."
+    )
+
+    response = await client.post(f"/api/emails/{email['id']}/approve", json={}, headers=org_a)
+
+    assert response.status_code == 200
+    approved = response.json()
+    assert approved["status"] == "approved"
+    assert approved["reviewed_by_user_id"] is not None
+    assert approved["draft_reply"] == "Thanks, $1,900 works for us."
+    loads = (await client.get("/api/loads", headers=org_a)).json()
+    assert {(load["reference_number"], load["status"], load["carrier_id"]) for load in loads} == {
+        ("4521", "open", None),
+        ("4540", "open", None),
+    }
+
+
+async def test_prefixed_and_plain_reference_count_as_two_loads(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    await client.post("/api/loads", json={**LOAD, "reference_number": "LD-4521"}, headers=org_a)
+    use_fake(lookups(reference="LD-4521"), draft(load_reference="LD-4521"))
+
+    email = await process_new_email(client, org_a, body="LD-4521 and 4521, both for $1,900.")
+
+    assert email["status"] == "needs_review"
+    assert email["review_reason"] == (
+        "Email mentions several loads (4521, LD-4521); handle them by hand"
+    )
+    assert email["load_id"] is None
 
 
 async def test_number_that_is_not_a_load_does_not_count_as_a_second_load(

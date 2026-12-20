@@ -50,5 +50,10 @@ def per_mile_rate(text: str, amount: Decimal) -> bool:
 
 def mentions_reference(text: str, reference: str) -> bool:
     """True if the load reference appears in the text as a whole word, with or without #."""
+    return bool(reference_spans(text, reference))
+
+
+def reference_spans(text: str, reference: str) -> list[tuple[int, int]]:
+    """Where the load reference appears in the text as a whole word, with or without #."""
     pattern = rf"(?<![\w#])#?{re.escape(reference)}(?!\w)"
-    return re.search(pattern, text, flags=re.IGNORECASE) is not None
+    return [match.span() for match in re.finditer(pattern, text, flags=re.IGNORECASE)]

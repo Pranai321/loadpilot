@@ -155,8 +155,21 @@ class AgentTools:
         query = select(Load.reference_number).where(
             Load.org_id == self.org_id, Load.reference_number == any_(candidates)
         )
-        found = (await self.session.execute(query)).scalars().all()
-        return sorted({ref for ref in found if grounding.mentions_reference(text, ref)})
+        found = set((await self.session.execute(query)).scalars().all())
+        spans = {ref: grounding.reference_spans(text, ref) for ref in found}
+
+        def inside_longer(ref: str, start: int, end: int) -> bool:
+            """True if this mention is part of a longer reference, like 4521 in LD-4521."""
+            return any(
+                len(other) > len(ref) and other_start <= start and end <= other_end
+                for other in found
+                for other_start, other_end in spans[other]
+            )
+
+        # A load counts only where it is mentioned on its own.
+        return sorted(
+            ref for ref in found if any(not inside_longer(ref, *span) for span in spans[ref])
+        )
 
     async def carriers_for_sender(self) -> Sequence[Carrier]:
         """At most two carriers: two means the address is shared, so the sender is unclear."""

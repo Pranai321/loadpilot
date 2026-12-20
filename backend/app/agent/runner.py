@@ -58,6 +58,8 @@ class Draft:
     rates: rules.RateDecision
     # Set when the draft is valid but a person must still handle the email.
     review_reason: str | None = None
+    # The email is about several loads: only the reply text is kept, so approving books nothing.
+    several_loads: bool = False
 
 
 def email_prompt(email: InboundEmail) -> str:
@@ -206,7 +208,12 @@ class AgentRun:
         elif result.offered_rate < load.posted_rate * MIN_SHARE_OF_POSTED_RATE:
             review_reason = "Offered rate is far below the posted rate; check the units"
         return Draft(
-            result=result, carrier=carriers[0], load=load, rates=rates, review_reason=review_reason
+            result=result,
+            carrier=carriers[0],
+            load=load,
+            rates=rates,
+            review_reason=review_reason,
+            several_loads=len(mentioned) > 1,
         )
 
 
@@ -225,11 +232,18 @@ async def process_email(session: AsyncSession, email: InboundEmail, llm_client: 
         return
 
     email.carrier_id = draft.carrier.id
+    email.draft_reply = draft.result.reply_text
+    if draft.several_loads:
+        # The text stays as a suggestion. Without a decision or load, approving books nothing,
+        # and the broker handles each load by hand.
+        email.status = "needs_review"
+        email.review_reason = draft.review_reason
+        return
+
     email.load_id = draft.load.id
     email.offered_rate = draft.result.offered_rate
     email.decision = draft.rates.decision
     email.counter_rate = draft.rates.counter_rate
-    email.draft_reply = draft.result.reply_text
     if draft.review_reason is not None:
         email.status = "needs_review"
         email.review_reason = draft.review_reason
