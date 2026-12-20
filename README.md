@@ -13,6 +13,7 @@ A multi-tenant backend for freight brokerages, with a planned AI agent that read
 - ✅ GitHub Actions CI (lint + tests on every PR)
 - ✅ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
 - ✅ Next.js review queue (login, process, approve/reject)
+- ✅ Broker workspace: dashboard, loads and carriers pages
 - ⏳ Model comparison (OpenAI vs Gemini on quality, latency, cost) with a tradeoff memo
 - ⏳ Deploy to GCP Cloud Run + Cloud SQL
 

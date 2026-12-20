@@ -1,9 +1,16 @@
 // The only module that calls fetch. Every backend request goes through here.
 import type {
+  CarrierCreate,
+  CarrierRead,
+  DashboardSummary,
   EmailCreate,
   EmailDetail,
   EmailRead,
   EmailStatus,
+  LoadCreate,
+  LoadListItem,
+  LoadRead,
+  LoadStatus,
   MeResponse,
   TokenResponse,
 } from "./types";
@@ -144,9 +151,20 @@ export function me(): Promise<MeResponse> {
   return request<MeResponse>("/api/auth/me");
 }
 
-export function listEmails(status?: EmailStatus): Promise<EmailRead[]> {
-  const query = new URLSearchParams({ limit: "100" });
-  if (status) query.set("status", status);
+// The backend returns at most 100 rows per list request.
+const LIST_LIMIT = "100";
+
+export interface EmailFilters {
+  status?: EmailStatus;
+  loadId?: number;
+  carrierId?: number;
+}
+
+export function listEmails(filters: EmailFilters = {}): Promise<EmailRead[]> {
+  const query = new URLSearchParams({ limit: LIST_LIMIT });
+  if (filters.status) query.set("status", filters.status);
+  if (filters.loadId !== undefined) query.set("load_id", String(filters.loadId));
+  if (filters.carrierId !== undefined) query.set("carrier_id", String(filters.carrierId));
   return request<EmailRead[]>(`/api/emails?${query.toString()}`);
 }
 
@@ -174,4 +192,44 @@ export function rejectEmail(id: number, reason: string): Promise<EmailDetail> {
     method: "POST",
     json: { reason },
   });
+}
+
+export function getDashboardSummary(): Promise<DashboardSummary> {
+  return request<DashboardSummary>("/api/dashboard/summary");
+}
+
+export interface LoadFilters {
+  status?: LoadStatus;
+  carrierId?: number;
+}
+
+export function listLoads(filters: LoadFilters = {}): Promise<LoadListItem[]> {
+  const query = new URLSearchParams({ limit: LIST_LIMIT });
+  if (filters.status) query.set("status", filters.status);
+  if (filters.carrierId !== undefined) query.set("carrier_id", String(filters.carrierId));
+  return request<LoadListItem[]>(`/api/loads?${query.toString()}`);
+}
+
+export function getLoad(id: number): Promise<LoadRead> {
+  return request<LoadRead>(`/api/loads/${id}`);
+}
+
+export function createLoad(data: LoadCreate): Promise<LoadRead> {
+  return request<LoadRead>("/api/loads", { method: "POST", json: data });
+}
+
+export function updateLoadStatus(id: number, status: LoadStatus): Promise<LoadRead> {
+  return request<LoadRead>(`/api/loads/${id}`, { method: "PATCH", json: { status } });
+}
+
+export function listCarriers(): Promise<CarrierRead[]> {
+  return request<CarrierRead[]>(`/api/carriers?limit=${LIST_LIMIT}`);
+}
+
+export function getCarrier(id: number): Promise<CarrierRead> {
+  return request<CarrierRead>(`/api/carriers/${id}`);
+}
+
+export function createCarrier(data: CarrierCreate): Promise<CarrierRead> {
+  return request<CarrierRead>("/api/carriers", { method: "POST", json: data });
 }

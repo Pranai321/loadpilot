@@ -45,6 +45,11 @@ async def test_create_email(client: AsyncClient, org_a: dict[str, str]) -> None:
         "reviewed_by_user_id": None,
         "reviewed_at": None,
         "rejection_reason": None,
+        "carrier_id": None,
+        "load_id": None,
+        "offered_rate": None,
+        "decision": None,
+        "counter_rate": None,
     }
 
 
@@ -305,3 +310,47 @@ async def test_list_emails_rejects_bad_id_filters(
     response = await client.get(f"/api/emails?{query}", headers=org_a)
 
     assert response.status_code == 422
+
+
+async def test_list_emails_returns_agent_results(
+    client: AsyncClient, session: AsyncSession, org_a: dict[str, str]
+) -> None:
+    org_id = await get_org_id(client, org_a)
+    load = {
+        "reference_number": "4521",
+        "origin": "Dallas, TX",
+        "destination": "Atlanta, GA",
+        "pickup_date": "2026-01-15",
+        "posted_rate": "1850.00",
+        "max_rate": "2100.00",
+    }
+    load_id = (await client.post("/api/loads", json=load, headers=org_a)).json()["id"]
+    carrier = Carrier(org_id=org_id, name="Fast", mc_number="1", email="d@fast.example")
+    session.add(carrier)
+    await session.commit()
+    email = InboundEmail(
+        org_id=org_id,
+        **EMAIL,
+        status="drafted",
+        load_id=load_id,
+        carrier_id=carrier.id,
+        offered_rate=Decimal("1900.5"),
+        decision="counter",
+        counter_rate=Decimal("2000"),
+        draft_reply="We can do $2000.",
+    )
+    session.add(email)
+    await session.commit()
+    carrier_id = carrier.id
+    session.expunge_all()  # forget loaded rows, so the request reads the database
+
+    listed = (await client.get("/api/emails", headers=org_a)).json()
+
+    assert len(listed) == 1
+    assert listed[0]["load_id"] == load_id
+    assert listed[0]["carrier_id"] == carrier_id
+    assert listed[0]["offered_rate"] == "1900.50"
+    assert listed[0]["decision"] == "counter"
+    assert listed[0]["counter_rate"] == "2000.00"
+    assert "draft_reply" not in listed[0]
+    assert "llm_calls" not in listed[0]

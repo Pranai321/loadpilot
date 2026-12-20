@@ -54,6 +54,12 @@ class EmailRead(BaseModel):
     reviewed_by_user_id: int | None
     reviewed_at: datetime | None
     rejection_reason: str | None
+    # The agent's results, so lists can show offers without one request per email.
+    carrier_id: int | None
+    load_id: int | None
+    offered_rate: Decimal | None
+    decision: Decision | None
+    counter_rate: Decimal | None
 
 
 class LlmCallRead(BaseModel):
@@ -72,11 +78,6 @@ class LlmCallRead(BaseModel):
 
 
 class EmailDetail(EmailRead):
-    carrier_id: int | None
-    load_id: int | None
-    offered_rate: Decimal | None
-    decision: Decision | None
-    counter_rate: Decimal | None
     draft_reply: str | None
     review_reason: str | None
     llm_calls: list[LlmCallRead]

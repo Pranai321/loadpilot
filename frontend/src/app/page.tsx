@@ -9,7 +9,7 @@ export default function Home() {
   const router = useRouter();
 
   useEffect(() => {
-    router.replace(getToken() ? "/emails" : "/login");
+    router.replace(getToken() ? "/dashboard" : "/login");
   }, [router]);
 
   return null;
