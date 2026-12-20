@@ -90,6 +90,9 @@ class OpenAiClient:
             messages=[to_openai_message(message) for message in messages],
             tools=[to_openai_tool(tool) for tool in tools],
             tool_choice="required",
+            # gpt-5.6-luna rejects function tools combined with reasoning in
+            # /v1/chat/completions unless reasoning_effort is "none".
+            reasoning_effort="none",
         )
         message = completion.choices[0].message
         tool_calls = tuple(

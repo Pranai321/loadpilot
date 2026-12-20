@@ -12,8 +12,9 @@ A multi-tenant backend for freight brokerages, with a planned AI agent that read
 - ✅ Load and carrier APIs with tenant isolation tests
 - ✅ GitHub Actions CI (lint + tests on every PR)
 - ✅ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
+- ✅ Next.js review queue (login, process, approve/reject)
 - ⏳ Model comparison (OpenAI vs Gemini on quality, latency, cost) with a tradeoff memo
-- ⏳ Next.js review queue page, deploy to GCP Cloud Run + Cloud SQL
+- ⏳ Deploy to GCP Cloud Run + Cloud SQL
 
 ✅ done, ⏳ planned
 
@@ -68,7 +69,7 @@ flowchart LR
 
 ## Run it locally
 
-You need Docker and Python 3.12.
+You need Docker and Python 3.12, plus Node 20+ for the frontend.
 
 **1. Create the config file** (from the repo root)
 
@@ -101,6 +102,17 @@ uvicorn app.main:app --reload --port 8000
 ```
 
 Open http://localhost:8000/docs for the interactive API docs.
+
+**4. Run the frontend** (in a second terminal, from the repo root)
+
+```bash
+cd frontend
+cp .env.example .env.local
+npm install
+npm run dev
+```
+
+Open http://localhost:3000 and log in with a user created through `/api/auth/signup`.
 
 ### Tests and lint
 
@@ -143,13 +155,18 @@ loadpilot/
 ├── docker-compose.yml    Postgres service
 ├── .env.example          config template
 ├── db/init/              creates the test database on first start
-└── backend/
-    ├── app/
-    │   ├── main.py       FastAPI app and health check
-    │   ├── api/          routes
-    │   ├── core/         settings, database session, security
-    │   ├── models/       SQLAlchemy tables
-    │   └── schemas/      Pydantic request and response models
-    ├── alembic/          migrations
-    └── tests/            pytest suite
+├── backend/
+│   ├── app/
+│   │   ├── main.py       FastAPI app and health check
+│   │   ├── api/          routes
+│   │   ├── core/         settings, database session, security
+│   │   ├── models/       SQLAlchemy tables
+│   │   └── schemas/      Pydantic request and response models
+│   ├── alembic/          migrations
+│   └── tests/            pytest suite
+└── frontend/             Next.js review queue
+    └── src/
+        ├── app/          pages: /login, /emails
+        ├── components/   review queue UI
+        └── lib/          API client (the only place that calls fetch) and types
 ```
