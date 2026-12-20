@@ -45,6 +45,7 @@ flowchart LR
 - Money is stored as `Numeric(10, 2)`, not floating point.
 - A `CHECK` constraint limits load status to `open`, `covered`, `delivered` or `cancelled`.
 - The schema changes only through Alembic migrations.
+- A load is booked only when a broker approves an accept draft, inside one transaction with a row lock on the load, so two approvals can't double-book it.
 
 **Auth**
 - Login returns the same 401 for an unknown email and a wrong password, so a failed login does not show whether the email exists.
@@ -137,16 +138,17 @@ ruff check . && ruff format --check .
 | PATCH | `/api/carriers/{id}` | Bearer token | Changes only the fields sent |
 | DELETE | `/api/carriers/{id}` | Bearer token | Deletes a carrier; its loads stay, without a carrier |
 | POST | `/api/loads` | Bearer token | Creates a load; 409 if the reference number is already used in the organization |
-| GET | `/api/loads` | Bearer token | Lists loads; optional `status`, `limit` and `offset` |
+| GET | `/api/loads` | Bearer token | Lists loads; optional `status`, `carrier_id`, `limit` and `offset` |
 | GET | `/api/loads/{id}` | Bearer token | Returns one load |
 | PATCH | `/api/loads/{id}` | Bearer token | Changes only the fields sent |
 | DELETE | `/api/loads/{id}` | Bearer token | Deletes a load |
 | POST | `/api/emails` | Bearer token | Stores an inbound carrier email with status `pending`; stands in for a real mail webhook |
-| GET | `/api/emails` | Bearer token | Lists emails, newest first; optional `status`, `limit` and `offset` |
+| GET | `/api/emails` | Bearer token | Lists emails, newest first; optional `status`, `load_id`, `carrier_id`, `limit` and `offset` |
 | GET | `/api/emails/{id}` | Bearer token | Returns one email with its agent results and LLM calls |
 | POST | `/api/emails/{id}/process` | Bearer token | Runs the AI agent on a `pending` email: stores a draft or sends it to review; 409 if not pending, 503 if OpenAI is not configured |
 | POST | `/api/emails/{id}/approve` | Bearer token | Approves a `drafted` or `needs_review` email; optional `reply_text` replaces the draft; 422 if there is no draft and no `reply_text`, 409 if not awaiting review. Nothing is sent |
 | POST | `/api/emails/{id}/reject` | Bearer token | Rejects a `drafted` or `needs_review` email with a required `reason`; 409 if not awaiting review |
+| GET | `/api/dashboard/summary` | Bearer token | Load counts by status, inbound email counts by status, and the 10 newest emails with their load reference and carrier name |
 
 ## Project structure
 

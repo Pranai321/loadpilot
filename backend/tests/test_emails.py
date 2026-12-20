@@ -253,3 +253,55 @@ async def test_emails_without_a_token_return_401(
     response = await client.request(method, url, json=body)
 
     assert response.status_code == 401
+
+
+async def test_list_emails_filters_by_load_and_carrier(
+    client: AsyncClient, session: AsyncSession, org_a: dict[str, str], org_b: dict[str, str]
+) -> None:
+    org_id = await get_org_id(client, org_a)
+    load = {
+        "origin": "Dallas, TX",
+        "destination": "Atlanta, GA",
+        "pickup_date": "2026-01-15",
+        "posted_rate": "1850.00",
+        "max_rate": "2100.00",
+    }
+    load_1 = (
+        await client.post("/api/loads", json={**load, "reference_number": "1"}, headers=org_a)
+    ).json()["id"]
+    load_2 = (
+        await client.post("/api/loads", json={**load, "reference_number": "2"}, headers=org_a)
+    ).json()["id"]
+    carrier = Carrier(org_id=org_id, name="Fast", mc_number="1", email="d@fast.example")
+    session.add(carrier)
+    await session.commit()
+    emails = [
+        InboundEmail(org_id=org_id, **EMAIL, load_id=load_1, carrier_id=carrier.id),
+        InboundEmail(org_id=org_id, **EMAIL, load_id=load_1, status="drafted"),
+        InboundEmail(org_id=org_id, **EMAIL, load_id=load_2, carrier_id=carrier.id),
+        InboundEmail(org_id=org_id, **EMAIL),
+    ]
+    session.add_all(emails)
+    await session.commit()
+    ids = [email.id for email in emails]
+
+    async def list_ids(query: str, org: dict[str, str] = org_a) -> set[int]:
+        response = await client.get(f"/api/emails?{query}", headers=org)
+        assert response.status_code == 200
+        return {email["id"] for email in response.json()}
+
+    assert await list_ids(f"load_id={load_1}") == {ids[0], ids[1]}
+    assert await list_ids(f"carrier_id={carrier.id}") == {ids[0], ids[2]}
+    assert await list_ids(f"load_id={load_1}&carrier_id={carrier.id}") == {ids[0]}
+    assert await list_ids(f"load_id={load_1}&status=drafted") == {ids[1]}
+    assert await list_ids(f"load_id={load_1}", org_b) == set()
+    assert await list_ids(f"carrier_id={carrier.id}", org_b) == set()
+
+
+@pytest.mark.parametrize("query", ["load_id=0", "carrier_id=0", "load_id=abc"])
+async def test_list_emails_rejects_bad_id_filters(
+    client: AsyncClient, org_a: dict[str, str], query: str
+) -> None:
+    response = await client.get(f"/api/emails?{query}", headers=org_a)
+
+    assert response.status_code == 422

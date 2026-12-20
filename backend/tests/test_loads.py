@@ -3,6 +3,7 @@ from httpx import AsyncClient, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api import loads
+from app.models import InboundEmail
 
 LOAD = {
     "reference_number": "4521",
@@ -128,8 +129,12 @@ async def test_list_loads_shows_only_own_rows(
     load_b = (await post_load(client, org_b)).json()
 
     for query in ("", "?status=open"):
-        assert (await client.get(f"/api/loads{query}", headers=org_a)).json() == [load_a]
-        assert (await client.get(f"/api/loads{query}", headers=org_b)).json() == [load_b]
+        assert (await client.get(f"/api/loads{query}", headers=org_a)).json() == [
+            {**load_a, "offer_count": 0, "carrier_name": None}
+        ]
+        assert (await client.get(f"/api/loads{query}", headers=org_b)).json() == [
+            {**load_b, "offer_count": 0, "carrier_name": None}
+        ]
 
 
 @pytest.mark.parametrize("method", ["GET", "PATCH", "DELETE"])
@@ -279,3 +284,42 @@ async def test_loads_without_a_token_return_401(client: AsyncClient, method: str
     response = await client.request(method, url, json=body)
 
     assert response.status_code == 401
+
+
+async def test_list_loads_filters_by_carrier_with_offer_count_and_carrier_name(
+    client: AsyncClient, session: AsyncSession, org_a: dict[str, str], org_b: dict[str, str]
+) -> None:
+    carrier_id = await create_carrier_id(client, org_a)
+    booked = (await post_load(client, org_a, reference_number="1", carrier_id=carrier_id)).json()
+    unbooked = (await post_load(client, org_a, reference_number="2")).json()
+    org_id = (await client.get("/api/auth/me", headers=org_a)).json()["org_id"]
+    email = {"from_email": "d@fast.example", "subject": "Offer", "body": "$1900"}
+    session.add_all(
+        [
+            InboundEmail(org_id=org_id, **email, load_id=booked["id"]),
+            InboundEmail(org_id=org_id, **email, load_id=booked["id"]),
+            InboundEmail(org_id=org_id, **email),
+        ]
+    )
+    await session.commit()
+
+    listing = (await client.get("/api/loads", headers=org_a)).json()
+    assert listing == [
+        {**booked, "offer_count": 2, "carrier_name": "Fast Freight"},
+        {**unbooked, "offer_count": 0, "carrier_name": None},
+    ]
+
+    filtered = await client.get(f"/api/loads?carrier_id={carrier_id}", headers=org_a)
+    assert filtered.status_code == 200
+    assert [load["id"] for load in filtered.json()] == [booked["id"]]
+    other_org = await client.get(f"/api/loads?carrier_id={carrier_id}", headers=org_b)
+    assert other_org.json() == []
+
+
+@pytest.mark.parametrize("query", ["carrier_id=0", "carrier_id=abc"])
+async def test_list_loads_rejects_bad_carrier_filter(
+    client: AsyncClient, org_a: dict[str, str], query: str
+) -> None:
+    response = await client.get(f"/api/loads?{query}", headers=org_a)
+
+    assert response.status_code == 422

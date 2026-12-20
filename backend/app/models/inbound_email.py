@@ -43,6 +43,8 @@ class InboundEmail(Base):
             ondelete="SET NULL (reviewed_by_user_id)",
         ),
         Index(None, "org_id", "status"),
+        Index(None, "org_id", "load_id"),
+        Index(None, "org_id", "carrier_id"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

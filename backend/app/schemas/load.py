@@ -67,3 +67,8 @@ class LoadRead(BaseModel):
     status: LoadStatus
     carrier_id: int | None
     created_at: datetime
+
+
+class LoadListItem(LoadRead):
+    offer_count: int
+    carrier_name: str | None
