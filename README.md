@@ -2,37 +2,37 @@
 
 [![CI](https://github.com/Pranai321/loadpilot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pranai321/loadpilot/actions/workflows/ci.yml)
 
-A multi-tenant backend for freight brokerages, with a planned AI agent that reads carrier emails and drafts replies based on each brokerage's rate rules.
+A multi-tenant platform for freight brokerages. An AI agent reads carrier emails and drafts replies based on each brokerage's rate rules, and a broker reviews every draft in a Next.js workspace before anything happens.
 
 ## Status
 
 - ✅ Postgres 16 in Docker Compose, async FastAPI, `/api/health` that queries the database
-- ✅ Tenant-scoped data model (organizations, users, carriers, loads) with Alembic migrations
+- ✅ Tenant-scoped data model (organizations, users, carriers, loads, inbound emails, LLM calls) with Alembic migrations
 - ✅ JWT auth: signup, login, `/me`; Argon2 password hashing
 - ✅ Load and carrier APIs with tenant isolation tests
 - ✅ GitHub Actions CI (lint + tests on every PR)
 - ✅ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
 - ✅ Next.js review queue (login, process, approve/reject)
 - ✅ Broker workspace: dashboard, loads and carriers pages
-- ✅ Model comparison harness (evals/)
-- ⏳ Model comparison (OpenAI vs Gemini on quality, latency, cost) with a tradeoff memo
+- ✅ Model comparison: gpt-5.6-luna vs gpt-5.6-terra on 22 labeled emails (accuracy, consistency, latency, cost); reports in evals/results/
+- ⏳ Tradeoff memo for non-engineers
 - ⏳ Deploy to GCP Cloud Run + Cloud SQL
 
 ✅ done, ⏳ planned
 
 ## Architecture
 
-Solid lines exist today. Dashed lines are planned.
+Everything shown exists today. Deployment to GCP is planned.
 
 ```mermaid
 flowchart LR
-    client[Client] --> api[FastAPI]
+    broker[Broker] --> web[Next.js workspace]
+    web --> api[FastAPI]
     api --> db[(Postgres 16)]
-    api -.-> agent["AI email agent (planned)"]
-    agent -.-> queue["Human review queue (planned)"]
-
-    classDef planned stroke-dasharray: 5 5
-    class agent,queue planned
+    api --> agent[AI email agent]
+    agent --> openai[OpenAI API]
+    agent --> queue[Human review queue]
+    queue --> web
 ```
 
 ## Design decisions
@@ -69,6 +69,8 @@ flowchart LR
 - **Database:** PostgreSQL 16, SQLAlchemy 2.0 (async, asyncpg), Alembic
 - **Auth:** JWT (PyJWT), Argon2 (pwdlib)
 - **Tests and lint:** pytest, httpx, ruff
+- **AI:** OpenAI API with tool calling
+- **Frontend:** Next.js, TypeScript (strict), ESLint
 - **Local infrastructure:** Docker Compose (Postgres only)
 
 ## Run it locally
@@ -129,6 +131,12 @@ pytest
 ruff check . && ruff format --check .
 ```
 
+Frontend lint and type check, from the repo root:
+
+```bash
+cd frontend && npm run lint && npx tsc --noEmit
+```
+
 ## API so far
 
 | Method | Path | Auth | What it does |
@@ -165,15 +173,17 @@ loadpilot/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py       FastAPI app and health check
+│   │   ├── agent/        AI email agent: prompt, tools, grounding, rate rules
 │   │   ├── api/          routes
 │   │   ├── core/         settings, database session, security
 │   │   ├── models/       SQLAlchemy tables
 │   │   └── schemas/      Pydantic request and response models
 │   ├── alembic/          migrations
 │   └── tests/            pytest suite
-└── frontend/             Next.js review queue
+├── evals/                model comparison: sample emails, harness, results/
+└── frontend/             Next.js broker workspace
     └── src/
-        ├── app/          pages: /login, /emails
-        ├── components/   review queue UI
+        ├── app/          pages: /login, /dashboard, /emails, /loads, /carriers
+        ├── components/   workspace UI
         └── lib/          API client (the only place that calls fetch) and types
 ```
