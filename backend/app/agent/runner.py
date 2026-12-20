@@ -6,7 +6,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import grounding, rules
 from app.agent.llm import LlmClient, LlmResponse, Message
-from app.agent.tools import TOOL_DEFINITIONS, AgentResult, AgentTools, InvalidOutput, parse
+from app.agent.tools import (
+    TOOL_DEFINITIONS,
+    AgentResult,
+    AgentTools,
+    InvalidOutput,
+    parse,
+    reference_forms,
+)
 from app.models import Carrier, InboundEmail, LlmCall, Load
 
 MAX_STEPS_PER_ATTEMPT = 6
@@ -46,6 +53,8 @@ class Draft:
     carrier: Carrier
     load: Load
     rates: rules.RateDecision
+    # Set when the draft is valid but a person must still handle the email.
+    review_reason: str | None = None
 
 
 def email_prompt(email: InboundEmail) -> str:
@@ -155,9 +164,18 @@ class AgentRun:
         """Check the final answer against the email and the database, in plain Python."""
         # The subject is checked together with the body: carriers often put the load number there.
         email_text = f"{self.email.subject}\n{self.email.body}"
+        load = await self.tools.load_by_reference(result.load_reference)
+        if load is not None:
+            # From here on, the reference that matched a real load: "LD-4521" becomes "4521".
+            result = result.model_copy(update={"load_reference": load.reference_number})
         if not grounding.mentions_reference(email_text, result.load_reference):
             raise InvalidOutput(f"load_reference {result.load_reference} is not in the email")
-        if result.offered_rate not in grounding.amounts_in(email_text):
+        mentioned = set(await self.tools.loads_mentioned(email_text))
+        if load is not None:
+            mentioned.add(load.reference_number)
+        # A load number is never a price: "is 4521 still available?" offers nothing.
+        load_numbers = reference_forms(mentioned | {result.load_reference})
+        if result.offered_rate not in grounding.amounts_in(email_text, ignore=load_numbers):
             raise InvalidOutput(f"offered_rate {result.offered_rate} is not in the email")
 
         carriers = await self.tools.carriers_for_sender()
@@ -165,7 +183,6 @@ class AgentRun:
             raise NeedsReview(f"No carrier of this brokerage uses {self.email.from_email}")
         if len(carriers) > 1:
             raise NeedsReview(f"More than one carrier uses {self.email.from_email}")
-        load = await self.tools.load_by_reference(result.load_reference)
         if load is None:
             raise NeedsReview(f"Load {result.load_reference} was not found for this brokerage")
 
@@ -175,7 +192,14 @@ class AgentRun:
                 f"check_rate_rules gives decision {rates.decision} with counter_rate "
                 f"{rates.counter_rate or 'null'} for this load and offer; use exactly that"
             )
-        return Draft(result=result, carrier=carriers[0], load=load, rates=rates)
+        review_reason = None
+        if len(mentioned) > 1:
+            # The agent handles one load per email; the draft is kept for the reviewer.
+            loads = ", ".join(sorted(mentioned))
+            review_reason = f"Email mentions several loads ({loads}); handle them by hand"
+        return Draft(
+            result=result, carrier=carriers[0], load=load, rates=rates, review_reason=review_reason
+        )
 
 
 def elapsed_ms(start: float) -> int:
@@ -198,7 +222,10 @@ async def process_email(session: AsyncSession, email: InboundEmail, llm_client: 
     email.decision = draft.rates.decision
     email.counter_rate = draft.rates.counter_rate
     email.draft_reply = draft.result.reply_text
-    if draft.result.confidence < MIN_CONFIDENCE:
+    if draft.review_reason is not None:
+        email.status = "needs_review"
+        email.review_reason = draft.review_reason
+    elif draft.result.confidence < MIN_CONFIDENCE:
         # The draft is kept so the reviewer can start from it.
         email.status = "needs_review"
         email.review_reason = f"Low confidence ({draft.result.confidence:.2f}); check the draft"

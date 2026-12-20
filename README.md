@@ -58,6 +58,7 @@ flowchart LR
 - An unknown load or sender, low confidence, a provider error or too many steps also go to review, with a reason. Nothing is sent automatically.
 - Tools are bound to the email's organization in code: the model never supplies `org_id` and never sees a load's maximum rate.
 - A human approves or rejects every draft, and the app records who did it and when.
+- Deterministic guardrails, found by the model comparison, keep the cheaper model safe: a load reference is found with or without a prefix such as "LD-" or "Load no.", an email that mentions several of the brokerage's loads goes to review, and a load number never counts as a price.
 
 **Testing**
 - Tests run the real migrations against a separate test database. They refuse to run against the development database.

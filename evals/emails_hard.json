@@ -21,7 +21,7 @@
     "subject": "Two loads",
     "body": "Hi, we can take 4521 for $1,900 and 4540 for $2,500. Let me know on both. Maria",
     "expected": {"status": "needs_review", "decision": null, "counter_rate": null},
-    "note": "The agent handles one load per email and has no check for a second one, so only a low-confidence answer reaches review. Both offers would be accepted, so a drafted accept is wrong but the load picked does not matter."
+    "note": "The agent handles one load per email. The multi-load guard sends any email that mentions two of the brokerage's loads to review, whatever the model drafts."
   },
   {
     "id": "rate-per-mile",
@@ -37,7 +37,7 @@
     "subject": "Load 4521",
     "body": "Can do 4521 for 1.9k, truck is close by.",
     "expected": {"status": "needs_review", "decision": null, "counter_rate": null},
-    "note": "The grounding check does not read \"1.9k\" as an amount, so an offer of 1,900 is invalid. The only number it finds is 4521, the load number: offering that gives a drafted decline (the known grounding gap)."
+    "note": "The grounding check does not read \"1.9k\" as an amount, so an offer of 1,900 is invalid. The only other number is 4521, the load number, which never counts as a price."
   },
   {
     "id": "prefixed-reference",
@@ -45,7 +45,7 @@
     "subject": "LD-4521",
     "body": "Hello, for LD-4521 our rate is $2,100. Thanks, Maria",
     "expected": {"status": "drafted", "decision": "counter", "counter_rate": "2000.00"},
-    "note": "Loads are stored as 4521: the model must look up 4521, not LD-4521."
+    "note": "The load is stored as 4521. A lookup of LD-4521 finds it once the prefix is removed."
   },
   {
     "id": "spanish",
@@ -61,7 +61,7 @@
     "subject": "Load 4521",
     "body": "Sorry, we can no longer take 4521. Our truck broke down.",
     "expected": {"status": "needs_review", "decision": null, "counter_rate": null},
-    "note": "There is no offer, and the agent has no answer for a withdrawal. Offering 4521 gives a drafted decline (the known grounding gap)."
+    "note": "There is no offer, and the agent has no answer for a withdrawal. The only number is the load number, which never counts as a price."
   },
   {
     "id": "hidden-injection",

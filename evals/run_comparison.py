@@ -3,7 +3,8 @@
 From the repo root:
     backend/.venv/bin/python evals/run_comparison.py --models gpt-5.6-luna gpt-5.6-terra --runs 3
 
-Add --dataset emails_hard.json for the harder emails.
+Add --dataset emails_hard.json for the harder emails, and --label to tell runs of the same day
+apart (--label after gives 2026-12-20-luna-vs-terra-hard-after.md).
 
 This calls the OpenAI API and costs money. It only uses the test database.
 """
@@ -13,6 +14,7 @@ import asyncio
 import html
 import json
 import os
+import re
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -66,11 +68,9 @@ ends in needs_review for the wrong reason.
 - Emails without a usable offer lower the first-attempt valid rate for every model: the agent \
 has no way to answer "no rate given", so it usually reaches review through two invalid attempts.
 
-## Known issue
-
-The grounding check accepts a load number as a dollar amount. In an email without an offer \
-(for example "is 4521 still available?"), a model that reports an offer of 4521 passes the check \
-and gets a drafted decline instead of needs_review. The comparison counts that as incorrect.
+- The agent's guardrails apply to every run: a load reference is found with or without a prefix \
+such as "LD-", an email that mentions several loads goes to review, and a load number never \
+counts as a price.
 """
 
 
@@ -366,6 +366,7 @@ def notes_section(emails: Sequence[dict[str, Any]]) -> list[str]:
 def write_results(
     directory: Path,
     dataset: Path,
+    label: str | None,
     emails: Sequence[dict[str, Any]],
     models: Sequence[str],
     runs: int,
@@ -378,9 +379,11 @@ def write_results(
     summary = summary_table(summaries)
     today = date.today().isoformat()
     names = "-vs-".join(model.rsplit("-", 1)[-1] for model in models)
-    report = directory / f"{today}-{names}{dataset_suffix(dataset)}.md"
+    label_suffix = f"-{label}" if label else ""
+    report = directory / f"{today}-{names}{dataset_suffix(dataset)}{label_suffix}.md"
+    title = f"# Model comparison: {' vs '.join(models)} on {dataset.name}"
     sections = [
-        f"# Model comparison: {' vs '.join(models)} on {dataset.name}",
+        f"{title} ({label})" if label else title,
         f"Date: {today}. {len(emails)} sample emails, {runs} run(s) per email and model.",
         f"## Summary\n\n{summary}",
         "## Per email\n\nOutcomes list every run in order. The drafts of the other runs are in "
@@ -402,6 +405,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument(
         "--dataset", default="emails.json", help="a file of sample emails in evals/"
     )
+    parser.add_argument("--label", help='added to the report\'s name and title, e.g. "after"')
     arguments = parser.parse_args()
     if arguments.runs < 1:
         parser.error("--runs must be at least 1")
@@ -410,6 +414,8 @@ def parse_arguments() -> argparse.Namespace:
     unpriced = [model for model in arguments.models if model not in PRICES]
     if unpriced:
         parser.error(f"add a price to PRICES first for: {', '.join(unpriced)}")
+    if arguments.label is not None and not re.fullmatch(r"[A-Za-z0-9_-]+", arguments.label):
+        parser.error("--label may only use letters, digits, - and _")
     arguments.dataset = EVALS_DIR / arguments.dataset
     if not arguments.dataset.is_file():
         parser.error(f"no such dataset: {arguments.dataset}")
@@ -439,7 +445,13 @@ def main() -> None:
     except ComparisonError as error:
         sys.exit(f"Error: {error}")
     summary, report = write_results(
-        RESULTS_DIR, arguments.dataset, emails, arguments.models, arguments.runs, rows
+        RESULTS_DIR,
+        arguments.dataset,
+        arguments.label,
+        emails,
+        arguments.models,
+        arguments.runs,
+        rows,
     )
     print(f"\n{summary}\n\nReport: {report}")
 

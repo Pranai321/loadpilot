@@ -587,3 +587,112 @@ def test_messages_are_converted_to_the_openai_format() -> None:
         ],
     }
     assert tool == {"role": "tool", "content": "{}", "tool_call_id": "call_1"}
+
+
+# Guardrails found by the model comparison (evals/)
+
+
+@pytest.mark.parametrize("reference", ["LD-4521", "load no. 4521", "#4521", "4521"])
+async def test_reference_formats_find_the_load(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int], reference: str
+) -> None:
+    fake = use_fake(lookups(reference=reference), draft(load_reference=reference))
+
+    email = await process_new_email(client, org_a, body=f"{reference}: we can do $1,900.")
+
+    assert email["status"] == "drafted"
+    assert email["load_id"] == ids["load_id"]
+    found = json.loads(tool_results(fake.requests[1])[0])
+    assert (found["found"], found["reference_number"]) == (True, "4521")
+
+
+async def test_exact_prefixed_reference_wins(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    prefixed = await client.post(
+        "/api/loads", json={**LOAD, "reference_number": "LD-4521"}, headers=org_a
+    )
+    fake = use_fake(lookups(reference="LD-4521"), draft(load_reference="LD-4521"))
+
+    email = await process_new_email(client, org_a, body="LD-4521: we can do $1,900.")
+
+    assert email["load_id"] == prefixed.json()["id"]
+    assert json.loads(tool_results(fake.requests[1])[0])["reference_number"] == "LD-4521"
+
+
+async def test_prefixed_reference_never_finds_another_orgs_load(
+    client: AsyncClient, org_a: dict[str, str], org_b: dict[str, str], ids: dict[str, int]
+) -> None:
+    await client.post("/api/loads", json={**LOAD, "reference_number": "7777"}, headers=org_b)
+    fake = use_fake(lookups(reference="LD-7777"), draft(load_reference="LD-7777"))
+
+    email = await process_new_email(client, org_a, body="LD-7777: we can do $1,900.")
+
+    assert email["status"] == "needs_review"
+    assert email["review_reason"] == "Load LD-7777 was not found for this brokerage"
+    assert tool_results(fake.requests[1])[0] == '{"found": false}'
+
+
+async def test_email_about_two_loads_needs_review_and_keeps_the_draft(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    await client.post("/api/loads", json={**LOAD, "reference_number": "4540"}, headers=org_a)
+    use_fake(lookups(), draft(confidence=1.0))
+
+    email = await process_new_email(
+        client, org_a, body="We can take 4521 for $1,900 and 4540 for $2,500."
+    )
+
+    assert email["status"] == "needs_review"
+    assert (
+        email["review_reason"] == "Email mentions several loads (4521, 4540); handle them by hand"
+    )
+    assert email["load_id"] == ids["load_id"]
+    assert email["decision"] == "accept"
+    assert email["draft_reply"] == "Thanks, $1,900 works for us."
+
+
+async def test_number_that_is_not_a_load_does_not_count_as_a_second_load(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    use_fake(lookups(), draft())
+
+    email = await process_new_email(
+        client, org_a, body="Load 4521 for $1,900. Our truck 5310 is 12 miles away."
+    )
+
+    assert email["status"] == "drafted"
+    assert email["review_reason"] is None
+
+
+async def test_another_orgs_load_does_not_count_as_a_second_load(
+    client: AsyncClient, org_a: dict[str, str], org_b: dict[str, str], ids: dict[str, int]
+) -> None:
+    await client.post("/api/loads", json={**LOAD, "reference_number": "4540"}, headers=org_b)
+    use_fake(lookups(), draft())
+
+    email = await process_new_email(client, org_a, body="Load 4521 for $1,900, not 4540.")
+
+    assert email["status"] == "drafted"
+    assert email["review_reason"] is None
+
+
+async def test_load_number_is_not_an_offer(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    fake = use_fake(
+        lookups(offered_rate=4521),
+        draft(offered_rate=4521, decision="decline"),
+        draft(offered_rate=4521, decision="decline"),
+    )
+
+    email = await process_new_email(client, org_a, body="Is 4521 still available?")
+
+    assert email["status"] == "needs_review"
+    assert email["review_reason"] == (
+        "The agent's output was still invalid after one retry: "
+        "offered_rate 4521.00 is not in the email"
+    )
+    assert email["decision"] is None
+    assert outcomes(email) == [(1, "valid"), (1, "invalid"), (2, "invalid")]
+    assert fake.script == []
