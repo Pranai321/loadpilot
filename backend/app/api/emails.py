@@ -9,6 +9,7 @@ from sqlalchemy.orm import selectinload
 
 from app.agent.llm import LlmClient, get_llm_client
 from app.agent.runner import process_email
+from app.api.loads import get_load_or_404
 from app.core.db import get_session
 from app.core.security import CurrentUser, get_current_user
 from app.models import InboundEmail
@@ -51,12 +52,19 @@ async def list_emails(
     session: SessionDep,
     current_user: CurrentUserDep,
     status: EmailStatus | None = None,
+    load_id: RowId | None = None,
+    carrier_id: RowId | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=MAX_INTEGER)] = 0,
 ) -> Sequence[InboundEmail]:
+    # Filters only narrow this org's rows: another org's id gives an empty list.
     query = select(InboundEmail).where(InboundEmail.org_id == current_user.org_id)
     if status is not None:
         query = query.where(InboundEmail.status == status)
+    if load_id is not None:
+        query = query.where(InboundEmail.load_id == load_id)
+    if carrier_id is not None:
+        query = query.where(InboundEmail.carrier_id == carrier_id)
     newest_first = query.order_by(InboundEmail.received_at.desc(), InboundEmail.id.desc())
     result = await session.execute(newest_first.limit(limit).offset(offset))
     return result.scalars().all()
@@ -116,11 +124,30 @@ def record_review(email: InboundEmail, current_user: CurrentUser, new_status: st
     email.reviewed_at = datetime.now(UTC)
 
 
+async def book_load_if_accepted(
+    session: AsyncSession, current_user: CurrentUser, email: InboundEmail
+) -> None:
+    """Give an accept draft's load to its carrier. Only a human approval books a load.
+
+    The load row lock makes a second approval for the same load wait, then get 409,
+    so a load is never booked twice.
+    """
+    if email.decision != "accept" or email.load_id is None or email.carrier_id is None:
+        return
+    load = await get_load_or_404(session, current_user.org_id, email.load_id, lock=True)
+    if load.status != "open":
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Load is no longer open")
+    load.carrier_id = email.carrier_id
+    load.status = "covered"
+
+
 @router.post("/{email_id}/approve", response_model=EmailDetail)
 async def approve(
     email_id: RowId, data: EmailApprove, session: SessionDep, current_user: CurrentUserDep
 ) -> InboundEmail:
-    """Record that a human approved the reply, optionally edited. Nothing is sent."""
+    """Record that a human approved the reply, optionally edited. Nothing is sent.
+    Approving an accept draft books its load in the same transaction."""
     email = await get_email_for_review(session, current_user, email_id)
     if data.reply_text is not None:
         email.draft_reply = data.reply_text
@@ -130,6 +157,8 @@ async def approve(
             detail="Email has no draft reply; send reply_text",
         )
 
+    # On 409 this rolls back, so the edited reply is discarded too.
+    await book_load_if_accepted(session, current_user, email)
     record_review(email, current_user, "approved")
     await session.commit()
     return await get_email(email_id, session, current_user)

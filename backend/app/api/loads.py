@@ -1,17 +1,23 @@
-from collections.abc import Sequence
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.carriers import get_carrier_or_404
 from app.core.db import get_session
 from app.core.security import CurrentUser, get_current_user
-from app.models import Load
+from app.models import Carrier, InboundEmail, Load
 from app.schemas.carrier import MAX_INTEGER, RowId
-from app.schemas.load import RATES_ERROR, LoadCreate, LoadRead, LoadStatus, LoadUpdate
+from app.schemas.load import (
+    RATES_ERROR,
+    LoadCreate,
+    LoadListItem,
+    LoadRead,
+    LoadStatus,
+    LoadUpdate,
+)
 
 router = APIRouter(prefix="/api/loads", tags=["loads"])
 
@@ -59,19 +65,48 @@ async def create_load(data: LoadCreate, session: SessionDep, current_user: Curre
     return load
 
 
-@router.get("", response_model=list[LoadRead])
+@router.get("", response_model=list[LoadListItem])
 async def list_loads(
     session: SessionDep,
     current_user: CurrentUserDep,
     status: LoadStatus | None = None,
+    carrier_id: RowId | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0, le=MAX_INTEGER)] = 0,
-) -> Sequence[Load]:
-    query = select(Load).where(Load.org_id == current_user.org_id)
+) -> list[LoadListItem]:
+    """List loads with each one's offer count and carrier name, in one query."""
+    org_id = current_user.org_id
+    offer_counts = (
+        select(InboundEmail.load_id, func.count().label("offer_count"))
+        .where(InboundEmail.org_id == org_id, InboundEmail.load_id.is_not(None))
+        .group_by(InboundEmail.load_id)
+        .subquery()
+    )
+    query = (
+        select(
+            Load,
+            func.coalesce(offer_counts.c.offer_count, 0).label("offer_count"),
+            Carrier.name.label("carrier_name"),
+        )
+        .outerjoin(offer_counts, offer_counts.c.load_id == Load.id)
+        .outerjoin(Carrier, and_(Carrier.id == Load.carrier_id, Carrier.org_id == Load.org_id))
+        .where(Load.org_id == org_id)
+    )
     if status is not None:
         query = query.where(Load.status == status)
+    if carrier_id is not None:
+        query = query.where(Load.carrier_id == carrier_id)
     result = await session.execute(query.order_by(Load.id).limit(limit).offset(offset))
-    return result.scalars().all()
+    return [
+        LoadListItem.model_validate(
+            {
+                **LoadRead.model_validate(load).model_dump(),
+                "offer_count": offer_count,
+                "carrier_name": carrier_name,
+            }
+        )
+        for load, offer_count, carrier_name in result.all()
+    ]
 
 
 @router.get("/{load_id}", response_model=LoadRead)
