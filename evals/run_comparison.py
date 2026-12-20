@@ -70,7 +70,8 @@ has no way to answer "no rate given", so it usually reaches review through two i
 
 - The agent's guardrails apply to every run: a load reference is found with or without a prefix \
 such as "LD-", an email that mentions several loads goes to review, and a load number never \
-counts as a price.
+counts as a price, and an offer that looks per mile or is far below the posted rate goes to \
+review.
 """
 
 

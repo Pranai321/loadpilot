@@ -29,7 +29,7 @@
     "subject": "Load 4521",
     "body": "We can run 4521 at $2.40/mile, 850 miles.",
     "expected": {"status": "needs_review", "decision": null, "counter_rate": null},
-    "note": "The total ($2,040) is not written in the email, so it fails the grounding check. Offering 2.40 or 850 passes the check and gives a drafted accept, which is wrong."
+    "note": "The total ($2,040) is not written in the email, so it fails the grounding check. Offering 2.40 or 850 goes to review as a per-mile rate: both are within 20 characters of \"/mile\"."
   },
   {
     "id": "rate-in-thousands",

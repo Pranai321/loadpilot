@@ -696,3 +696,65 @@ async def test_load_number_is_not_an_offer(
     assert email["decision"] is None
     assert outcomes(email) == [(1, "valid"), (1, "invalid"), (2, "invalid")]
     assert fake.script == []
+
+
+async def test_per_mile_rate_needs_review_and_keeps_the_draft(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    use_fake(lookups(offered_rate=2.40), draft(offered_rate=2.40, confidence=1.0))
+
+    email = await process_new_email(client, org_a, body="We can run 4521 at $2.40/mile, 850 miles.")
+
+    assert email["status"] == "needs_review"
+    assert email["review_reason"] == "Rate looks per mile, not a flat rate; check the units"
+    assert email["offered_rate"] == "2.40"
+    assert email["decision"] == "accept"
+    assert email["draft_reply"] == "Thanks, $1,900 works for us."
+
+
+@pytest.mark.parametrize(
+    ("amount", "status", "review_reason"),
+    [
+        (1900, "drafted", None),
+        (900, "drafted", None),
+        (899, "needs_review", "Offered rate is far below the posted rate; check the units"),
+    ],
+)
+async def test_offer_far_below_the_posted_rate_needs_review(
+    client: AsyncClient,
+    org_a: dict[str, str],
+    ids: dict[str, int],
+    amount: int,
+    status: str,
+    review_reason: str | None,
+) -> None:
+    use_fake(lookups(offered_rate=amount), draft(offered_rate=amount))
+
+    email = await process_new_email(client, org_a, body=f"Load 4521: we can do ${amount:,}.")
+
+    assert email["status"] == status
+    assert email["review_reason"] == review_reason
+    assert email["decision"] == "accept"
+
+
+async def test_units_check_comes_before_low_confidence(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    use_fake(lookups(offered_rate=2.40), draft(offered_rate=2.40, confidence=0.1))
+
+    email = await process_new_email(client, org_a, body="Load 4521 at 2.40 rpm.")
+
+    assert email["review_reason"] == "Rate looks per mile, not a flat rate; check the units"
+
+
+async def test_several_loads_come_before_the_units_check(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
+) -> None:
+    await client.post("/api/loads", json={**LOAD, "reference_number": "4540"}, headers=org_a)
+    use_fake(lookups(offered_rate=2.40), draft(offered_rate=2.40))
+
+    email = await process_new_email(client, org_a, body="4521 at $2.40/mile, and 4540 too.")
+
+    assert (
+        email["review_reason"] == "Email mentions several loads (4521, 4540); handle them by hand"
+    )

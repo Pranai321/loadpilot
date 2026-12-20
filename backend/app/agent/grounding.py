@@ -2,6 +2,11 @@ import re
 from collections.abc import Collection
 from decimal import Decimal
 
+# How carriers write a per-mile rate: "$2.40/mile", "2.40 per mi", "rpm 2.40".
+PER_MILE = re.compile(r"per\s+mi(?:le)?\b|/\s*mi(?:le)?\b|\brpm\b", re.IGNORECASE)
+# How close, in characters on the same line, a per-mile marker must be to the amount.
+PER_MILE_WINDOW = 20
+
 # A number such as 1850, 1,850, $1,850 or $1,850.00 that is not part of a longer word or number.
 AMOUNT = re.compile(r"(?<![\w.])(?<!\d,)\$?\s*(\d{1,3}(?:,\d{3})+|\d+)(\.\d{1,2})?(?!\w|[.,]\d)")
 
@@ -17,8 +22,30 @@ def amounts_in(text: str, ignore: Collection[str] = ()) -> set[Decimal]:
         plain = "$" not in match.group(0) and "," not in whole and not cents
         if plain and whole in ignore:
             continue
-        amounts.add(Decimal(whole.replace(",", "") + cents))
+        amounts.add(value_of(match))
     return amounts
+
+
+def value_of(match: re.Match[str]) -> Decimal:
+    return Decimal(match.group(1).replace(",", "") + (match.group(2) or ""))
+
+
+def per_mile_rate(text: str, amount: Decimal) -> bool:
+    """True if the amount is written as a per-mile rate: a marker such as "/mile" or "rpm"
+    within PER_MILE_WINDOW characters of it, on the same line."""
+    markers = list(PER_MILE.finditer(text))
+    for match in AMOUNT.finditer(text):
+        if value_of(match) != amount:
+            continue
+        for marker in markers:
+            near = (
+                marker.start() < match.end() + PER_MILE_WINDOW
+                and marker.end() > match.start() - PER_MILE_WINDOW
+            )
+            between = text[min(match.start(), marker.start()) : max(match.end(), marker.end())]
+            if near and "\n" not in between:
+                return True
+    return False
 
 
 def mentions_reference(text: str, reference: str) -> bool:

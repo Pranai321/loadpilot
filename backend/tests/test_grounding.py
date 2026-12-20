@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from app.agent.grounding import amounts_in, mentions_reference
+from app.agent.grounding import amounts_in, mentions_reference, per_mile_rate
 from app.agent.tools import normalize_reference
 
 
@@ -82,3 +82,25 @@ def test_amounts_in_ignores_load_numbers(text: str, ignore: set[str], amounts: s
 )
 def test_normalize_reference(reference: str, normalized: str | None) -> None:
     assert normalize_reference(reference) == normalized
+
+
+@pytest.mark.parametrize(
+    ("text", "amount", "per_mile"),
+    [
+        ("We can run 4521 at $2.40/mile, 850 miles.", "2.40", True),
+        # Within the window, so flagged too: a false alarm goes to review, never to a draft.
+        ("We can run 4521 at $2.40/mile, 850 miles.", "850", True),
+        ("2.40 per mile", "2.40", True),
+        ("2.40 Per Mi all in", "2.40", True),
+        ("$2.40 /mi", "2.40", True),
+        ("RPM 2.40", "2.40", True),
+        ("$1,900 is about 2.40 rpm", "1900", True),
+        ("$1,900 flat, about 2.40/mile", "1900", True),
+        ("$1,900 flat for the whole trip, about 2.40/mile", "1900", False),
+        ("$1,900\n/mile", "1900", False),
+        ("$1,900, 850 miles", "1900", False),
+        ("$1,900 for the rpms", "1900", False),
+    ],
+)
+def test_per_mile_rate(text: str, amount: str, per_mile: bool) -> None:
+    assert per_mile_rate(text, Decimal(amount)) is per_mile

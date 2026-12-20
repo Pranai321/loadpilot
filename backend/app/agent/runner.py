@@ -1,6 +1,7 @@
 import json
 import time
 from dataclasses import dataclass
+from decimal import Decimal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,6 +20,8 @@ from app.models import Carrier, InboundEmail, LlmCall, Load
 MAX_STEPS_PER_ATTEMPT = 6
 MAX_ATTEMPTS = 2  # The first try and one retry.
 MIN_CONFIDENCE = 0.7
+# An offer below this share of the posted rate is probably in other units, such as per mile.
+MIN_SHARE_OF_POSTED_RATE = Decimal("0.5")
 MAX_ERROR_LENGTH = 1000
 
 SYSTEM_PROMPT = """\
@@ -192,11 +195,16 @@ class AgentRun:
                 f"check_rate_rules gives decision {rates.decision} with counter_rate "
                 f"{rates.counter_rate or 'null'} for this load and offer; use exactly that"
             )
+        # The draft is valid but a person must check it; it is kept for the reviewer.
         review_reason = None
         if len(mentioned) > 1:
-            # The agent handles one load per email; the draft is kept for the reviewer.
+            # The agent handles one load per email.
             loads = ", ".join(sorted(mentioned))
             review_reason = f"Email mentions several loads ({loads}); handle them by hand"
+        elif grounding.per_mile_rate(email_text, result.offered_rate):
+            review_reason = "Rate looks per mile, not a flat rate; check the units"
+        elif result.offered_rate < load.posted_rate * MIN_SHARE_OF_POSTED_RATE:
+            review_reason = "Offered rate is far below the posted rate; check the units"
         return Draft(
             result=result, carrier=carriers[0], load=load, rates=rates, review_reason=review_reason
         )
