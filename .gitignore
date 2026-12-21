@@ -222,6 +222,10 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
+# Google OAuth client and login token (they belong in ~/.loadpilot)
+client_secret*.json
+gmail_token*.json
+
 # Personal learning files (local only)
 CLAUDE.local.md
 docs/learn/

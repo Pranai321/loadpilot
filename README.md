@@ -14,6 +14,7 @@ A multi-tenant platform for freight brokerages. An AI agent reads carrier emails
 - ✅ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
 - ✅ Next.js review queue (login, approve/reject)
 - ✅ Automatic processing: a background worker runs the agent on every new email
+- ✅ Gmail intake: new emails in a connected inbox are picked up automatically
 - ✅ Broker workspace: dashboard, loads and carriers pages
 - ✅ Model comparison: gpt-5.6-luna vs gpt-5.6-terra on 22 labeled emails (accuracy, consistency, latency, cost); reports in evals/results/
 - ⏳ Tradeoff memo for non-engineers
@@ -60,6 +61,7 @@ flowchart LR
 - An unknown load or sender, low confidence, a provider error or too many steps also go to review, with a reason. Nothing is sent automatically.
 - Tools are bound to the email's organization in code: the model never supplies `org_id` and never sees a load's maximum rate.
 - The background worker takes the oldest pending email with `FOR UPDATE SKIP LOCKED`, so several workers can run at once without processing the same email twice, and an email whose worker stops halfway stays pending.
+- Gmail intake stores each message once, by its unique Gmail message id, and the brokerage comes from configuration, never from anything in the email.
 - A human approves or rejects every draft, and the app records who did it and when.
 - Deterministic guardrails, found by the model comparison, keep the cheaper model safe: a load reference is found with or without a prefix such as "LD-" or "Load no.", an email that mentions several of the brokerage's loads, or an offer that looks per mile or far below the posted rate, goes to review with its decision cleared, so approving it books nothing, and a load number never counts as a price.
 
@@ -123,6 +125,14 @@ npm run dev
 ```
 
 Open http://localhost:3000 and log in with a user created through `/api/auth/signup`.
+
+**Connect a Gmail inbox** (optional; read only, nothing is sent)
+
+1. In Google Cloud, enable the Gmail API, set up the OAuth consent screen (add the inbox as a test user) and create an OAuth client of type "Desktop app". Save its JSON file as `~/.loadpilot/client_secret.json`.
+2. From `backend/` with the virtual environment active, run `python -m app.gmail.login`. Log in to the inbox in the browser and allow both permissions. It prints the connected address.
+3. In `.env`, set `GMAIL_POLL_ENABLED=true` and `GMAIL_ORG_ID` to your brokerage's id (`org_id` in `GET /api/auth/me`), then restart the API. The first start also imports the last two days of the inbox.
+
+Production would use Gmail push through Pub/Sub instead of polling, and one connected inbox per brokerage.
 
 **Run the model comparison** (from the repo root; calls OpenAI and costs money): `backend/.venv/bin/python evals/run_comparison.py --models gpt-5.6-luna gpt-5.6-terra --runs 3`
 

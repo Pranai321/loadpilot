@@ -1,81 +1,27 @@
 """The worker opens its own transactions, so these tests commit real rows to the test database.
-The sessions fixture deletes them again."""
+The sessions fixture in conftest.py deletes them again."""
 
 import asyncio
-import json
 import logging
-from collections.abc import AsyncIterator, Sequence
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from conftest import SENDER, TIMEOUT, Sessions, add_org, cancel, fake_client
 from pydantic import ValidationError
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import main, worker
-from app.agent.llm import FakeLlmClient, LlmResponse, Message, ToolCall, ToolDefinition
+from app.agent.llm import FakeLlmClient, LlmResponse, Message, ToolDefinition
 from app.agent.runner import process_email
 from app.core.config import Settings, settings
-from app.models import Carrier, InboundEmail, LlmCall, Load, Organization
+from app.models import Carrier, InboundEmail, LlmCall, Load
 from app.worker import process_next_email, run_worker
 
-ORG_PREFIX = "Worker test "
-SENDER = "dispatch@fastfreight.example"
 NOW = datetime(2027, 1, 10, 12, 0, tzinfo=UTC)
-TIMEOUT = 5  # Seconds. A test that would hang fails instead.
-
-Sessions = async_sessionmaker[AsyncSession]
-
-
-@pytest.fixture
-async def sessions(migrated_database_url: str) -> AsyncIterator[Sessions]:
-    """Sessions that really commit. Each one uses its own database connection."""
-    engine = create_async_engine(migrated_database_url)
-    factory = async_sessionmaker(engine, expire_on_commit=False)
-
-    async def delete_test_orgs() -> None:
-        async with factory() as session:
-            # Everything an organization owns is deleted with it.
-            await session.execute(
-                delete(Organization).where(Organization.name.startswith(ORG_PREFIX))
-            )
-            await session.commit()
-
-    await delete_test_orgs()  # Left over if an earlier run was killed.
-    try:
-        yield factory
-    finally:
-        await delete_test_orgs()
-        await engine.dispose()
-
-
-async def add_org(sessions: Sessions, name: str = "A") -> int:
-    """Commit an organization with load 4521 and the carrier who sends the emails."""
-    async with sessions() as session:
-        organization = Organization(name=ORG_PREFIX + name)
-        session.add(organization)
-        await session.flush()
-        session.add_all(
-            [
-                Load(
-                    org_id=organization.id,
-                    reference_number="4521",
-                    origin="Dallas, TX",
-                    destination="Atlanta, GA",
-                    pickup_date=date(2027, 1, 15),
-                    posted_rate=Decimal("1800.00"),
-                    max_rate=Decimal("2000.00"),
-                ),
-                Carrier(
-                    org_id=organization.id, name=f"Carrier {name}", mc_number="1", email=SENDER
-                ),
-            ]
-        )
-        await session.commit()
-        return organization.id
 
 
 async def add_email(
@@ -107,23 +53,6 @@ async def llm_calls(sessions: Sessions, email_id: int) -> Sequence[LlmCall]:
         return (await session.execute(query)).scalars().all()
 
 
-def accept_draft() -> LlmResponse:
-    arguments = {
-        "load_reference": "4521",
-        "offered_rate": 1900,
-        "decision": "accept",
-        "counter_rate": None,
-        "reply_text": "Thanks, $1,900 works for us.",
-        "confidence": 0.9,
-    }
-    call = ToolCall(id="call_1", name="draft_reply", arguments=json.dumps(arguments))
-    return LlmResponse((call,), None, 300, 40, "fake", "fake-model")
-
-
-def fake_client(drafts: int = 1) -> FakeLlmClient:
-    return FakeLlmClient([accept_draft() for _ in range(drafts)])
-
-
 class HangingLlmClient(FakeLlmClient):
     """Never answers, so a test can act while an email is being processed."""
 
@@ -137,12 +66,6 @@ class HangingLlmClient(FakeLlmClient):
         self.called.set()
         await asyncio.Event().wait()
         raise AssertionError("unreachable")
-
-
-async def cancel(task: asyncio.Task[None]) -> None:
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(task, TIMEOUT)
 
 
 async def wait_for_status(sessions: Sessions, email_id: int, status: str) -> None:
