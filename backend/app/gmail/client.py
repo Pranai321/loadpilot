@@ -15,7 +15,7 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-# gmail.send is only for replies: approved by a broker, or automatic counters.
+# gmail.send is for replies, approved by a broker or automatic counters, and for load offers.
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.send",
@@ -24,6 +24,8 @@ INBOX_QUERY = "in:inbox newer_than:2d"
 PAGE_SIZE = 500  # The most Gmail allows.
 RATE_LIMIT_REASONS = {"rateLimitExceeded", "userRateLimitExceeded"}
 TIMEOUT = 20  # Seconds for one network operation. Stopping the API can wait this long.
+# Part of the error of an email that Google may have sent.
+MAYBE_SENT = "it may have been sent; check the Sent folder in Gmail"
 
 
 class GmailLoginRequired(Exception):
@@ -73,13 +75,20 @@ class GmailMessage:
     raw: str  # The whole email, base64url encoded.
 
 
+@dataclass(frozen=True)
+class SentMessage:
+    id: str
+    thread_id: str
+
+
 class GmailClient(Protocol):
     async def list_message_ids(self) -> list[str]: ...
 
     async def get_message(self, message_id: str) -> GmailMessage: ...
 
-    async def send_message(self, raw: str, thread_id: str) -> str:
-        """Send an email in a thread and return its message id. GmailLoginRequired and GmailNotSent
+    async def send_message(self, raw: str, thread_id: str | None) -> SentMessage:
+        """Send an email in a thread, or in a new one if thread_id is None, and return the ids Gmail
+        gave it. GmailLoginRequired and GmailNotSent
         mean it was definitely not sent, GmailRejected that Gmail refused it. After any other
         error, it may have been sent."""
         ...
@@ -100,7 +109,7 @@ class GmailApiClient:
     async def get_message(self, message_id: str) -> GmailMessage:
         return await asyncio.to_thread(self._with_login, self._get_message, message_id)
 
-    async def send_message(self, raw: str, thread_id: str) -> str:
+    async def send_message(self, raw: str, thread_id: str | None) -> SentMessage:
         return await asyncio.to_thread(self._with_login, self._send_message, raw, thread_id)
 
     def _connect(self) -> Any:
@@ -167,9 +176,9 @@ class GmailApiClient:
                 raise  # _with_login asks for a new login.
             raise GmailNotSent(type(error).__name__) from None
 
-    def _send_message(self, service: Any, raw: str, thread_id: str) -> str:
+    def _send_message(self, service: Any, raw: str, thread_id: str | None) -> SentMessage:
         self._refresh_access_token()
-        body = {"raw": raw, "threadId": thread_id}
+        body = {"raw": raw} if thread_id is None else {"raw": raw, "threadId": thread_id}
         request = service.users().messages().send(userId="me", body=body)
         self._credentials.apply(request.headers)
         try:
@@ -186,7 +195,7 @@ class GmailApiClient:
             if 400 <= status < 500 and status not in (401, 408):
                 raise GmailRejected(f"HTTP {status}") from None
             raise
-        return sent["id"]
+        return SentMessage(id=sent["id"], thread_id=sent["threadId"])
 
 
 def is_rate_limit(error: HttpError) -> bool:
@@ -212,7 +221,7 @@ class FakeGmailClient:
         self.fetched: list[str] = []
         self.send_errors = list(send_errors)
         self.send_attempts = 0
-        self.sent: list[tuple[str, str]] = []  # (raw, thread_id)
+        self.sent: list[tuple[str, str | None]] = []  # (raw, thread_id)
 
     async def list_message_ids(self) -> list[str]:
         # Newest first, like Gmail.
@@ -224,9 +233,10 @@ class FakeGmailClient:
             raise self.errors[message_id]
         return self.messages[message_id]
 
-    async def send_message(self, raw: str, thread_id: str) -> str:
+    async def send_message(self, raw: str, thread_id: str | None) -> SentMessage:
         self.send_attempts += 1
         if self.send_errors:
             raise self.send_errors.pop(0)
         self.sent.append((raw, thread_id))
-        return f"sent-{len(self.sent)}"
+        # Without a thread, Gmail starts a new one.
+        return SentMessage(f"sent-{len(self.sent)}", thread_id or f"new-thread-{len(self.sent)}")

@@ -1,4 +1,5 @@
-"""The earlier emails of one carrier about one load, and what they mean for a new reply."""
+"""The earlier emails of one carrier about one load, and what they mean for a new reply. A load
+offer that we sent to the carrier is the first message, and its rate is our first counter."""
 
 import re
 from collections.abc import Iterable, Sequence
@@ -8,14 +9,15 @@ from decimal import Decimal
 from functools import cached_property
 from typing import Literal
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_
+from sqlalchemy import ColumnElement, and_, func, or_, select, tuple_, union
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.agent import grounding
 from app.agent.quotes import new_text, split_quotes
 from app.agent.tools import AgentTools, reference_forms
-from app.models import Carrier, InboundEmail, Load
+from app.gmail.client import MAYBE_SENT
+from app.models import Carrier, InboundEmail, Load, OutboundEmail
 
 # A reply that went out: approved by a broker, or a counter sent automatically.
 REPLIED_STATUSES = ("approved", "auto_replied")
@@ -38,15 +40,26 @@ def was_answered(email: InboundEmail) -> bool:
     return email.status in REPLIED_STATUSES and email.draft_reply is not None
 
 
-def counters_sent(earlier: Iterable[InboundEmail]) -> list[Decimal]:
-    """The counters the carrier already got, oldest first."""
-    return [
-        email.counter_rate
+def offer_time(offer: OutboundEmail) -> datetime:
+    """When the carrier got the offer. An offer that may have been sent has no sent_at."""
+    return offer.sent_at or offer.claimed_at or offer.created_at
+
+
+def counters_sent(
+    earlier: Iterable[InboundEmail], offer: OutboundEmail | None = None
+) -> list[Decimal]:
+    """The counters the carrier already got, oldest first. Our load offer is the first step."""
+    counters = [
+        (email.received_at, email.counter_rate)
         for email in earlier
         if email.status in REPLIED_STATUSES
         and email.decision == "counter"
         and email.counter_rate is not None
     ]
+    if offer is not None and offer.rate is not None:
+        counters.append((offer_time(offer), offer.rate))
+        counters.sort(key=lambda counter: counter[0])  # Stable: equal times keep their order.
+    return [rate for _, rate in counters]
 
 
 def code_set_price(email: InboundEmail) -> Decimal | None:
@@ -76,6 +89,8 @@ class Conversation:
     # Answered emails of this thread without a load, for example after an AI failure. A broker
     # may have named a price in the reply.
     unplaced: Sequence[InboundEmail]
+    # Our offer of this load to the carrier, if they got it or may have. The code set its rate.
+    offer: OutboundEmail | None = None
 
     @cached_property
     def new_text(self) -> str:
@@ -85,10 +100,13 @@ class Conversation:
     def price_text(self) -> str:
         """Where a new price can be. A subject that only repeats an earlier one is not new."""
 
-        def topic(email: InboundEmail) -> str:
-            return SUBJECT_PREFIX.sub("", email.subject).strip().lower()
+        def topic(subject: str) -> str:
+            return SUBJECT_PREFIX.sub("", subject).strip().lower()
 
-        if topic(self.email) in {topic(email) for email in (*self.earlier, *self.unplaced)}:
+        subjects = [email.subject for email in (*self.earlier, *self.unplaced)]
+        if self.offer is not None:
+            subjects.append(self.offer.subject)
+        if topic(self.email.subject) in {topic(subject) for subject in subjects}:
             return self.new_text
         return f"{self.email.subject}\n{self.new_text}"
 
@@ -102,7 +120,7 @@ class Conversation:
 
     @cached_property
     def counters(self) -> list[Decimal]:
-        return counters_sent(self.earlier)
+        return counters_sent(self.earlier, self.offer)
 
     @cached_property
     def answered(self) -> list[InboundEmail]:
@@ -124,6 +142,10 @@ class Conversation:
     def was_mentioned_before(self, price: Decimal) -> bool:
         """True if the price is anywhere in the earlier messages, also when only quoted."""
         texts = [split_quotes(self.email.body).quoted]
+        if self.offer is not None:
+            if price == self.offer.rate:
+                return True
+            texts += [self.offer.subject, self.offer.body]
         for email in (*self.earlier, *self.unplaced):
             if price in (email.offered_rate, email.counter_rate):
                 return True
@@ -151,7 +173,11 @@ async def find_conversation(
 
     if len(loads) > 1:
         for load in loads:
-            if thread_loads or await earlier_emails(session, email, carrier.id, load.id):
+            if (
+                thread_loads
+                or await earlier_emails(session, email, carrier.id, load.id)
+                or await load_offer(session, email, carrier.id, load.id)
+            ):
                 names = ", ".join(sorted(load.reference_number for load in loads))
                 about = "Email mentions" if mentioned else "The email thread is about"
                 raise SeveralLoads(f"{about} several loads ({names}); handle them by hand")
@@ -160,9 +186,10 @@ async def find_conversation(
         return None
     earlier = await earlier_emails(session, email, carrier.id, loads[0].id)
     unplaced = await unplaced_replies(session, email, carrier.id)
-    if not earlier and not unplaced:
+    offer = await load_offer(session, email, carrier.id, loads[0].id)
+    if not earlier and not unplaced and offer is None:
         return None
-    return Conversation(email, carrier, loads[0], earlier, unplaced)
+    return Conversation(email, carrier, loads[0], earlier, unplaced, offer)
 
 
 async def loads_of_thread(
@@ -170,14 +197,47 @@ async def loads_of_thread(
 ) -> list[Load]:
     if email.gmail_thread_id is None:
         return []
-    load_ids = select(InboundEmail.load_id).where(
+    inbound = select(InboundEmail.load_id).where(
         InboundEmail.org_id == email.org_id,
         InboundEmail.carrier_id == carrier_id,
         InboundEmail.gmail_thread_id == email.gmail_thread_id,
         received_before(email),
     )
-    query = select(Load).where(Load.org_id == email.org_id, Load.id.in_(load_ids))
+    # The thread that a load offer to this carrier started.
+    offered = select(OutboundEmail.load_id).where(
+        OutboundEmail.org_id == email.org_id,
+        OutboundEmail.kind == "load_offer",
+        OutboundEmail.carrier_id == carrier_id,
+        OutboundEmail.gmail_thread_id == email.gmail_thread_id,
+    )
+    load_ids = union(inbound, offered).subquery()
+    query = select(Load).where(Load.org_id == email.org_id, Load.id.in_(select(load_ids)))
     return list((await session.scalars(query)).all())
+
+
+async def load_offer(
+    session: AsyncSession, email: InboundEmail, carrier_id: int, load_id: int
+) -> OutboundEmail | None:
+    """Our offer of the load to the carrier, if the email can be about it: it is in the offer's
+    thread, or the carrier got the offer before writing. An offer that Gmail clearly did not send is
+    left out; one that may have been sent is kept, so nothing is sent without a broker."""
+    reached = or_(
+        OutboundEmail.status == "sent",
+        and_(OutboundEmail.status == "failed", OutboundEmail.error.contains(MAYBE_SENT)),
+    )
+    sent_at = func.coalesce(OutboundEmail.sent_at, OutboundEmail.claimed_at)
+    answers = sent_at < email.received_at
+    if email.gmail_thread_id is not None:
+        answers = or_(answers, OutboundEmail.gmail_thread_id == email.gmail_thread_id)
+    query = select(OutboundEmail).where(
+        OutboundEmail.org_id == email.org_id,
+        OutboundEmail.kind == "load_offer",
+        OutboundEmail.carrier_id == carrier_id,
+        OutboundEmail.load_id == load_id,
+        reached,
+        answers,
+    )
+    return await session.scalar(query.execution_options(populate_existing=True))
 
 
 def received_before(email: InboundEmail) -> ColumnElement[bool]:
@@ -264,8 +324,10 @@ async def newer_email_id(session: AsyncSession, email: InboundEmail) -> int | No
     return await session.scalar(query)
 
 
-def messages_of(earlier: Iterable[InboundEmail]) -> list[ConversationMessage]:
-    """What the carrier wrote, and our replies that went out, oldest first."""
+def messages_of(
+    earlier: Iterable[InboundEmail], offer: OutboundEmail | None = None
+) -> list[ConversationMessage]:
+    """What the carrier wrote, our load offer and our replies that went out, oldest first."""
     messages = []
     for email in earlier:
         text = new_text(email.body) or email.body
@@ -277,4 +339,9 @@ def messages_of(earlier: Iterable[InboundEmail]) -> list[ConversationMessage]:
             sent_at = email.reply.sent_at or email.reply.created_at if email.reply else None
             time = sent_at or email.reviewed_at or email.received_at
             messages.append(ConversationMessage("us", email.draft_reply or "", price, time))
+    if offer is not None:
+        time = offer_time(offer)
+        place = next((i for i, message in enumerate(messages) if message.time > time), None)
+        message = ConversationMessage("us", offer.body, offer.rate, time)
+        messages.insert(len(messages) if place is None else place, message)
     return messages

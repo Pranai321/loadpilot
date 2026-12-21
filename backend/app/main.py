@@ -11,7 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.llm import get_llm_client
-from app.api import auth, carriers, dashboard, emails, loads
+from app.api import auth, carriers, dashboard, emails, loads, offers
 from app.core.config import settings
 from app.core.db import SessionLocal, get_session
 from app.gmail.client import GmailApiClient
@@ -105,6 +105,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(carriers.router)
 app.include_router(loads.router)
+app.include_router(offers.router)
 app.include_router(emails.router)
 app.include_router(dashboard.router)
 

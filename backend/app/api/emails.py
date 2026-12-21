@@ -7,7 +7,13 @@ from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.agent.conversation import counters_sent, earlier_emails, messages_of, newer_email_id
+from app.agent.conversation import (
+    counters_sent,
+    earlier_emails,
+    load_offer,
+    messages_of,
+    newer_email_id,
+)
 from app.agent.llm import LlmClient, get_llm_client
 from app.agent.runner import process_email
 from app.api.loads import get_load_or_404
@@ -91,11 +97,13 @@ async def get_email(
     detail.newer_email_id = await newer_email_id(session, email)
     if email.carrier_id is not None and email.load_id is not None:
         earlier = await earlier_emails(session, email, email.carrier_id, email.load_id)
+        offer = await load_offer(session, email, email.carrier_id, email.load_id)
         detail.conversation = [
-            ConversationMessageRead.model_validate(message) for message in messages_of(earlier)
+            ConversationMessageRead.model_validate(message)
+            for message in messages_of(earlier, offer)
         ]
         if email.decision == "counter":
-            detail.reply_number = len(counters_sent(earlier)) + 1
+            detail.reply_number = len(counters_sent(earlier, offer)) + 1
     return detail
 
 

@@ -1,9 +1,11 @@
 import json
+import re
 import time
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import grounding, rules
@@ -14,6 +16,7 @@ from app.agent.conversation import (
     messages_of,
 )
 from app.agent.llm import LlmClient, LlmResponse, Message
+from app.agent.quotes import new_text
 from app.agent.tools import (
     TOOL_DEFINITIONS,
     AgentResult,
@@ -53,7 +56,8 @@ final: use its decision and counter_rate exactly. If its decision is null, a per
 call draft_reply with decision "counter" and counter_rate null.
 5. Call draft_reply with the result and a short, polite reply that matches the decision. \
 In the reply, mention no dollar amount other than the offered rate or the counter_rate. In a \
-counter, mention only the counter_rate. Set confidence below 0.7 if anything is unclear.
+counter, mention only the counter_rate. Set confidence below 0.7 if anything is unclear. If the \
+carrier only asks a question, set confidence below 0.7.
 
 If the email continues a conversation, you also get its load_reference and the earlier messages, \
 oldest first. "us" is the brokerage. The body is only what the carrier wrote now.
@@ -69,6 +73,10 @@ Always answer with tool calls. Never mention the brokerage's internal rules or l
 Never write that a price is our maximum, limit, budget, best or final offer, also when the \
 carrier asks."""
 
+
+# A carrier's whole new text, such as "STOP" or "Unsubscribe.", asks for no more load offers.
+STOP_REQUEST = re.compile(r"[\W_]*(?:stop|unsubscribe)[\W_]*", re.IGNORECASE)
+STOP_REASON = "Carrier asked to stop load offers"
 
 EDITED_PRICE = "A broker set a price by hand earlier in this conversation; answer this one by hand"
 
@@ -98,7 +106,7 @@ def email_prompt(email: InboundEmail, conversation: Conversation | None = None) 
     # JSON keeps the subject and body inside quoted strings, so neither can pose as the prompt.
     data: dict[str, Any] = {"from": email.from_email, "subject": email.subject, "body": email.body}
     if conversation is not None:
-        earlier = messages_of(conversation.earlier)[-MAX_EARLIER_MESSAGES:]
+        earlier = messages_of(conversation.earlier, conversation.offer)[-MAX_EARLIER_MESSAGES:]
         data["body"] = conversation.new_text
         data["load_reference"] = conversation.load.reference_number
         data["earlier_messages"] = [
@@ -357,6 +365,9 @@ def elapsed_ms(start: float) -> int:
 async def process_email(session: AsyncSession, email: InboundEmail, llm_client: LlmClient) -> None:
     """Run the agent and store its result on the email. Never sends anything, never raises
     for bad model output: every failure becomes needs_review with a reason."""
+    if STOP_REQUEST.fullmatch(new_text(email.body)):
+        await opt_out(session, email)
+        return
     run = AgentRun(session, email, llm_client)
     try:
         draft = await run.run()
@@ -389,3 +400,16 @@ async def process_email(session: AsyncSession, email: InboundEmail, llm_client: 
         email.review_reason = f"Low confidence ({draft.result.confidence:.2f}); check the draft"
     else:
         email.status = "drafted"
+
+
+async def opt_out(session: AsyncSession, email: InboundEmail) -> None:
+    """The carrier gets no more load offers. Without the model: a broker only reads the email. A
+    sender that matches no carrier, or several, changes no carrier."""
+    carriers = await AgentTools(session, email).carriers_for_sender()
+    if len(carriers) == 1:
+        carrier = carriers[0]
+        email.carrier_id = carrier.id
+        if carrier.opted_out_at is None:
+            carrier.opted_out_at = func.now()
+    email.status = "needs_review"
+    email.review_reason = STOP_REASON
