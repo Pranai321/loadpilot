@@ -32,8 +32,10 @@ class Settings(BaseSettings):
     # When on, a background poller saves new emails from a Gmail inbox as pending emails.
     gmail_poll_enabled: bool = False
     gmail_poll_seconds: float = Field(default=30, gt=0)
-    # When on, a background sender emails the replies that a broker approved, from the same inbox.
+    # When on, a background sender emails the approved replies, from the same inbox.
     gmail_send_enabled: bool = False
+    # When on, the background worker sends counters without a broker. Accepts always wait for one.
+    auto_send_counters: bool = False
     # Both files hold secrets, so they live outside the repo.
     gmail_client_secret_file: HomePath = Path("~/.loadpilot/client_secret.json")
     gmail_token_file: HomePath = Path("~/.loadpilot/gmail_token.json")

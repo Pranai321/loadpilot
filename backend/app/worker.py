@@ -1,4 +1,5 @@
-"""Background worker: runs the AI agent on every pending email, one at a time."""
+"""Background worker: runs the AI agent on every pending email, one at a time. It also sends
+the counters that need no broker, if that is switched on."""
 
 import asyncio
 import logging
@@ -7,6 +8,7 @@ from collections.abc import Callable
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent.auto_reply import send_counter
 from app.agent.llm import LlmClient
 from app.agent.runner import process_email
 from app.models import InboundEmail
@@ -36,6 +38,8 @@ async def process_next_email(session_factory: SessionFactory, llm_client: LlmCli
         email_id, org_id = email.id, email.org_id
         try:
             await process_email(session, email, llm_client)
+            # In the same transaction, so a counter is never stored as sent without its reply.
+            await send_counter(session, email)
             # Inside the try: some bad data only fails here, when it is written.
             await session.commit()
             return True

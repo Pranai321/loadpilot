@@ -64,6 +64,12 @@ function offerCards(summary: DashboardSummary | null): StatCardProps[] {
       href: "/emails?status=drafted",
     },
     {
+      label: STATUS_LABELS.auto_replied,
+      hint: "Counters sent",
+      value: offers?.auto_replied ?? null,
+      href: "/emails?status=auto_replied",
+    },
+    {
       label: STATUS_LABELS.approved,
       value: offers?.approved ?? null,
       href: "/emails?status=approved",
@@ -125,7 +131,7 @@ export default function DashboardPage() {
       </div>
 
       <h2 className="mt-8 text-sm font-bold uppercase tracking-wide text-slate-400">Offers</h2>
-      <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
         {offerCards(data).map((card) => (
           <StatCard key={card.label} {...card} />
         ))}

@@ -23,6 +23,10 @@ NO_RESULTS = {
     "llm_calls": [],
     "reply_to": None,
     "reply": None,
+    "conversation": [],
+    "reply_number": None,
+    "max_replies": 5,
+    "newer_email_id": None,
 }
 
 
@@ -72,7 +76,19 @@ async def test_get_new_email_has_no_results(client: AsyncClient, org_a: dict[str
     response = await client.get(f"/api/emails/{email['id']}", headers=org_a)
 
     assert response.status_code == 200
-    assert response.json() == {**email, **NO_RESULTS}
+    assert response.json() == {**email, **NO_RESULTS, "new_text": EMAIL["body"]}
+
+
+async def test_detail_separates_new_text_from_quotes(
+    client: AsyncClient, org_a: dict[str, str]
+) -> None:
+    body = "Need $2,200.\n\nOn Mon, Jan 4, 2027 Summit wrote:\n\n> We can do $1,800."
+    email = (await post_email(client, org_a, body=body)).json()
+
+    response = await client.get(f"/api/emails/{email['id']}", headers=org_a)
+
+    assert response.json()["new_text"] == "Need $2,200."
+    assert response.json()["body"] == body
 
 
 async def test_get_email_returns_results_and_llm_calls(

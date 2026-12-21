@@ -1,6 +1,7 @@
 import json
 import re
 from collections.abc import Iterable, Sequence
+from decimal import Decimal
 from typing import Annotated, Any
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
@@ -108,7 +109,7 @@ TOOL_DEFINITIONS = (
     ),
     define(
         "draft_reply",
-        "Finish: give the result and a reply for a person to review. Call this last.",
+        "Finish: give the result and the reply to the carrier. Call this last.",
         AgentResult,
     ),
 )
@@ -134,6 +135,10 @@ class AgentTools:
         self.session = session
         self.org_id = email.org_id
         self.from_email = email.from_email
+        # The load whose negotiation this email continues, if any, and how far it got.
+        self.conversation_load_id: int | None = None
+        self.earlier_counters: Sequence[Decimal] = ()
+        self.price_edited = False
 
     async def load_by_reference(self, reference_number: str) -> Load | None:
         """The exact reference wins, since some brokerages really use "LD-4521"; then the
@@ -207,11 +212,19 @@ class AgentTools:
             return {"found": False, "reason": "several carriers use this address"}
         return {"found": True, "name": carriers[0].name, "mc_number": carriers[0].mc_number}
 
+    def rates_for(self, load: Load, offered_rate: Decimal) -> rules.RateDecision:
+        """The rate rules, with the counters this carrier already got for the load."""
+        if load.id != self.conversation_load_id:
+            return rules.check_rate_rules(load, offered_rate)
+        rates = rules.check_rate_rules(load, offered_rate, self.earlier_counters)
+        # After a broker set a price by hand, only an acceptable offer has a clear answer.
+        return rules.NO_ANSWER if self.price_edited and rates.decision != "accept" else rates
+
     async def check_rate_rules(self, arguments: CheckRateRulesArguments) -> dict[str, Any]:
         load = await self.load_by_reference(arguments.reference_number)
         if load is None:
             return {"found": False}
-        result = rules.check_rate_rules(load, arguments.offered_rate)
+        result = self.rates_for(load, arguments.offered_rate)
         counter_rate = None if result.counter_rate is None else str(result.counter_rate)
         return {"decision": result.decision, "counter_rate": counter_rate, "reason": result.reason}
 

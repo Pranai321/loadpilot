@@ -8,7 +8,14 @@ from app.models import InboundEmail
 
 START = datetime(2026, 12, 1, tzinfo=UTC)
 ZERO_LOADS = {"total": 0, "open": 0, "covered": 0, "delivered": 0, "cancelled": 0}
-ZERO_OFFERS = {"pending": 0, "needs_review": 0, "drafted": 0, "approved": 0, "rejected": 0}
+ZERO_OFFERS = {
+    "pending": 0,
+    "needs_review": 0,
+    "drafted": 0,
+    "approved": 0,
+    "rejected": 0,
+    "auto_replied": 0,
+}
 
 
 async def org_id_of(client: AsyncClient, org: dict[str, str]) -> int:
@@ -83,6 +90,7 @@ async def test_summary_counts_match_seeded_data(
         "drafted": 1,
         "approved": 2,
         "rejected": 0,
+        "auto_replied": 0,
     }
 
 

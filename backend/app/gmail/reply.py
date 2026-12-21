@@ -8,7 +8,7 @@ from app.models import Carrier, InboundEmail, OutboundEmail
 
 
 async def reply_address(session: AsyncSession, email: InboundEmail) -> str | None:
-    """The address an approved reply is sent to, or None if it cannot be emailed.
+    """The address a reply is sent to, or None if it cannot be emailed.
 
     It is always a carrier's address stored for this org, never one written in the email: an
     email can name any address, for example in Reply-To.
@@ -34,7 +34,7 @@ def reply_subject(subject: str) -> str:
 
 
 async def queued_reply(session: AsyncSession, email: InboundEmail) -> OutboundEmail | None:
-    """The row that makes the sender send this email's approved reply, or None."""
+    """The row that makes the sender send this email's reply, or None."""
     to_email = await reply_address(session, email)
     if to_email is None or email.gmail_thread_id is None or email.draft_reply is None:
         return None

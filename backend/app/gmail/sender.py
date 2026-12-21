@@ -1,4 +1,4 @@
-"""Background sender: sends the replies that a human approved, one at a time.
+"""Background sender: sends the queued replies, one at a time.
 
 A reply is never sent twice. When it is unclear whether Google sent it, it becomes "failed" and a
 person checks the Sent folder.
@@ -153,7 +153,7 @@ async def run_sender(
     poll_seconds: float = POLL_SECONDS,
     retry_seconds: float = RETRY_SECONDS,
 ) -> None:
-    """Send approved replies until cancelled."""
+    """Send queued replies until cancelled."""
     while True:
         wait = poll_seconds
         try:

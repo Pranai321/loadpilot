@@ -26,7 +26,8 @@ class InboundEmail(Base):
         # Polling the same Gmail message twice never stores it twice.
         UniqueConstraint("org_id", "gmail_message_id"),
         CheckConstraint(
-            "status IN ('pending', 'drafted', 'needs_review', 'approved', 'rejected')",
+            "status IN ('pending', 'drafted', 'needs_review', 'approved', 'rejected', "
+            "'auto_replied')",
             name="status",
         ),
         CheckConstraint("decision IN ('accept', 'counter', 'decline')", name="decision"),

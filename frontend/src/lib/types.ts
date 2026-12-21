@@ -1,6 +1,12 @@
 // Mirrors backend/app/schemas. Decimals and datetimes arrive as strings in JSON.
 
-export type EmailStatus = "pending" | "drafted" | "needs_review" | "approved" | "rejected";
+export type EmailStatus =
+  | "pending"
+  | "drafted"
+  | "needs_review"
+  | "approved"
+  | "rejected"
+  | "auto_replied";
 export type Decision = "accept" | "counter" | "decline";
 export type LlmOutcome = "valid" | "invalid" | "error";
 export type ReplyStatus = "queued" | "sending" | "sent" | "failed";
@@ -60,13 +66,28 @@ export interface ReplyRead {
   sent_at: string | null;
 }
 
+export interface ConversationMessage {
+  who: "carrier" | "us";
+  text: string;
+  price: string | null;
+  time: string;
+}
+
 export interface EmailDetail extends EmailRead {
+  /** The body without the earlier messages it quotes; empty if it only quotes. */
+  new_text: string;
   draft_reply: string | null;
   review_reason: string | null;
   llm_calls: LlmCallRead[];
   /** Where an approval would send the reply; null when it would not be emailed. */
   reply_to: string | null;
   reply: ReplyRead | null;
+  /** The earlier messages of this carrier about this load, oldest first. */
+  conversation: ConversationMessage[];
+  /** For a counter: which one it is, out of max_replies. */
+  reply_number: number | null;
+  max_replies: number;
+  newer_email_id: number | null;
 }
 
 // --- Carriers ---
@@ -144,6 +165,7 @@ export interface OfferCounts {
   drafted: number;
   approved: number;
   rejected: number;
+  auto_replied: number;
 }
 
 export interface ActivityItem {

@@ -18,6 +18,7 @@ const TABS: { value: Tab; label: string }[] = [
   { value: "needs_review", label: STATUS_LABELS.needs_review },
   { value: "drafted", label: STATUS_LABELS.drafted },
   { value: "pending", label: STATUS_LABELS.pending },
+  { value: "auto_replied", label: STATUS_LABELS.auto_replied },
   { value: "approved", label: STATUS_LABELS.approved },
   { value: "rejected", label: STATUS_LABELS.rejected },
   { value: "all", label: "All" },

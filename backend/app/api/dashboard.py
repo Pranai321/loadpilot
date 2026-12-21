@@ -77,6 +77,7 @@ async def summary(session: SessionDep, current_user: CurrentUserDep) -> Dashboar
             drafted=email_counts.get("drafted", 0),
             approved=email_counts.get("approved", 0),
             rejected=email_counts.get("rejected", 0),
+            auto_replied=email_counts.get("auto_replied", 0),
         ),
         recent_activity=[ActivityItem.model_validate(dict(row)) for row in recent],
     )
