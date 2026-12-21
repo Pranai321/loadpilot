@@ -176,10 +176,6 @@ export function createEmail(data: EmailCreate): Promise<EmailRead> {
   return request<EmailRead>("/api/emails", { method: "POST", json: data });
 }
 
-export function processEmail(id: number): Promise<EmailDetail> {
-  return request<EmailDetail>(`/api/emails/${id}/process`, { method: "POST" });
-}
-
 export function approveEmail(id: number, replyText?: string): Promise<EmailDetail> {
   return request<EmailDetail>(`/api/emails/${id}/approve`, {
     method: "POST",

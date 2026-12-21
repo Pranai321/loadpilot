@@ -8,6 +8,7 @@ import { reviewQueueHref } from "@/components/OfferTable";
 import { LOAD_STATUS_LABELS, STATUS_LABELS, StatusBadge } from "@/components/StatusBadge";
 import { getDashboardSummary } from "@/lib/api";
 import { DECISION_LABELS, formatMoney } from "@/lib/format";
+import { REFRESH_MS } from "@/lib/poll";
 import type { ActivityItem, DashboardSummary } from "@/lib/types";
 import { useApiData } from "@/lib/useApiData";
 
@@ -108,7 +109,7 @@ function ActivityRow({ item }: { item: ActivityItem }) {
 }
 
 export default function DashboardPage() {
-  const [summary] = useApiData(getDashboardSummary);
+  const [summary] = useApiData(getDashboardSummary, REFRESH_MS);
   const data = summary.status === "ready" ? summary.data : null;
 
   return (

@@ -8,6 +8,7 @@ import { EmailDetail } from "@/components/EmailDetail";
 import { EmailList } from "@/components/EmailList";
 import { STATUS_LABELS } from "@/components/StatusBadge";
 import { listEmails } from "@/lib/api";
+import { REFRESH_MS } from "@/lib/poll";
 import type { EmailStatus } from "@/lib/types";
 import { useApiData } from "@/lib/useApiData";
 
@@ -52,8 +53,8 @@ function ReviewQueue() {
     () => listEmails({ status: tab === "all" ? undefined : tab }),
     [tab],
   );
-  // reloadList runs after every action.
-  const [emails, reloadList] = useApiData(loadEmails);
+  // The list refreshes by itself; reloadList also runs right after every action.
+  const [emails, reloadList] = useApiData(loadEmails, REFRESH_MS);
 
   function showInUrl(nextTab: Tab, nextEmailId: number | null) {
     const query = new URLSearchParams({ status: nextTab });
@@ -112,6 +113,7 @@ function ReviewQueue() {
               Select an email to review it.
             </div>
           ) : (
+            // The key starts a new component for each email: text typed for one never reaches another.
             <EmailDetail key={selectedId} emailId={selectedId} onChanged={reloadList} />
           )}
         </div>
