@@ -20,6 +20,7 @@ class OfferCounts(BaseModel):
     drafted: int
     approved: int
     rejected: int
+    auto_replied: int
 
 
 class ActivityItem(BaseModel):

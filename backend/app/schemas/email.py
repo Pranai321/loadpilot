@@ -2,8 +2,9 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict, computed_field
 
+from app.agent.quotes import new_text
 from app.schemas.auth import Email
 from app.schemas.carrier import NonBlankText
 
@@ -16,10 +17,12 @@ def reject_nul(text: str) -> str:
 
 
 NoNul = AfterValidator(reject_nul)
-EmailStatus = Literal["pending", "drafted", "needs_review", "approved", "rejected"]
+EmailStatus = Literal["pending", "drafted", "needs_review", "approved", "rejected", "auto_replied"]
 Decision = Literal["accept", "counter", "decline"]
 LlmOutcome = Literal["valid", "invalid", "error"]
 ReplyStatus = Literal["queued", "sending", "sent", "failed"]
+
+MAX_REPLIES = 5  # Counters per carrier and load.
 
 
 class EmailCreate(BaseModel):
@@ -87,6 +90,15 @@ class ReplyRead(BaseModel):
     sent_at: datetime | None
 
 
+class ConversationMessageRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    who: Literal["carrier", "us"]
+    text: str
+    price: Decimal | None
+    time: datetime
+
+
 class EmailDetail(EmailRead):
     draft_reply: str | None
     review_reason: str | None
@@ -94,3 +106,16 @@ class EmailDetail(EmailRead):
     # Where an approval would send the reply; null when it would not be emailed.
     reply_to: str | None = None
     reply: ReplyRead | None
+    # The earlier messages of this carrier about this load, oldest first.
+    conversation: list[ConversationMessageRead] = []
+    # For a counter: which one it is, such as 2 of 5.
+    reply_number: int | None = None
+    max_replies: int = MAX_REPLIES
+    # A later email of this carrier about this load or in this thread.
+    newer_email_id: int | None = None
+
+    @computed_field
+    @property
+    def new_text(self) -> str:
+        """The body without the earlier messages it quotes; empty if it only quotes."""
+        return new_text(self.body)

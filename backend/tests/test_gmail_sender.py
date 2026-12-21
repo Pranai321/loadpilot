@@ -316,7 +316,9 @@ async def test_table_rules(sessions: Sessions) -> None:
                 await session.flush()
 
 
-async def test_migration_downgrade_and_upgrade(migrated_database_url: str) -> None:
+async def test_migration_downgrade_and_upgrade(
+    migrated_database_url: str, sessions: Sessions
+) -> None:
     def alembic(*arguments: str) -> None:
         subprocess.run(
             [sys.executable, "-m", "alembic", *arguments],
@@ -333,7 +335,25 @@ async def test_migration_downgrade_and_upgrade(migrated_database_url: str) -> No
         await engine.dispose()
         return exists
 
+    async with sessions() as session:
+        email = InboundEmail(
+            org_id=await add_org(sessions),
+            from_email=SENDER,
+            subject="Load",
+            body="Hi",
+            status="auto_replied",
+        )
+        session.add(email)
+        await session.commit()
+
+    async def email_status() -> str | None:
+        async with sessions() as session:
+            query = select(InboundEmail.status).where(InboundEmail.id == email.id)
+            return await session.scalar(query)
+
     try:
+        alembic("downgrade", "e5f6a7b8c9d0")
+        assert await email_status() == "approved"  # The old check has no auto_replied.
         alembic("downgrade", "d4e5f6a7b8c9")
         assert not await table_exists()
     finally:

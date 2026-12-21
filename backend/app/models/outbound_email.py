@@ -15,7 +15,8 @@ from app.models.base import Base
 
 
 class OutboundEmail(Base):
-    """A reply that a human approved. app/gmail/sender.py sends it."""
+    """A reply that a human approved, or a counter that needs no approval. app/gmail/sender.py
+    sends it."""
 
     __tablename__ = "outbound_emails"
     __table_args__ = (

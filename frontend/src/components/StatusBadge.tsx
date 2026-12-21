@@ -6,6 +6,7 @@ const STYLES: Record<EmailStatus, string> = {
   pending: "bg-slate-100 text-slate-700",
   approved: "bg-emerald-100 text-emerald-800",
   rejected: "bg-red-100 text-red-700",
+  auto_replied: "bg-violet-100 text-violet-800",
 };
 
 export const STATUS_LABELS: Record<EmailStatus, string> = {
@@ -14,6 +15,7 @@ export const STATUS_LABELS: Record<EmailStatus, string> = {
   pending: "Pending",
   approved: "Approved",
   rejected: "Rejected",
+  auto_replied: "Auto-replied",
 };
 
 export function StatusBadge({ status }: { status: EmailStatus }) {

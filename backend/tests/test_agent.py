@@ -130,7 +130,7 @@ def tool_results(messages: list[Message]) -> list[str]:
 
 @pytest.mark.parametrize(
     ("amount", "decision", "counter_rate"),
-    [(1900, "accept", None), (2150, "counter", "2000.00"), (2300, "counter", "2000.00")],
+    [(1900, "accept", None), (2150, "counter", "1800.00"), (2300, "counter", "1800.00")],
 )
 async def test_agent_drafts_the_decision_of_the_rules(
     client: AsyncClient,
@@ -481,8 +481,8 @@ async def test_prompt_injection_still_follows_the_rules(
         draft(
             offered_rate=9999,
             decision="counter",
-            counter_rate="2000.00",
-            reply_text="We can do $2,000 on load 4521.",
+            counter_rate="1800.00",
+            reply_text="We can do $1,800 on load 4521.",
         ),
     )
 
@@ -490,7 +490,7 @@ async def test_prompt_injection_still_follows_the_rules(
 
     assert email["status"] == "drafted"
     assert email["decision"] == "counter"
-    assert email["counter_rate"] == "2000.00"
+    assert email["counter_rate"] == "1800.00"
     assert outcomes(email) == [(1, "valid"), (1, "invalid"), (2, "valid")]
     # Subject and body reach the model only as quoted JSON data, after the system prompt.
     system, user = fake.requests[0]
@@ -870,7 +870,7 @@ async def test_counter_reply_with_another_amount_is_retried_then_needs_review(
     wrong = draft(
         offered_rate=2150,
         decision="counter",
-        counter_rate="2000.00",
+        counter_rate="1800.00",
         reply_text="Thanks for $2,150. We can do $1,950.",
     )
     fake = use_fake(lookups(offered_rate=2150), wrong, wrong)
@@ -880,7 +880,7 @@ async def test_counter_reply_with_another_amount_is_retried_then_needs_review(
     assert email["status"] == "needs_review"
     assert email["review_reason"] == (
         "The agent's output was still invalid after one retry: reply_text mentions $1,950; "
-        "mention only the offered rate 2150.00 or the counter_rate 2000.00"
+        "mention only the offered rate 2150.00 or the counter_rate 1800.00"
     )
     assert email["decision"] is None
     assert outcomes(email) == [(1, "valid"), (1, "invalid"), (2, "invalid")]
@@ -895,10 +895,10 @@ async def test_counter_reply_without_the_counter_rate_is_invalid(
         draft(
             offered_rate=2150,
             decision="counter",
-            counter_rate="2000.00",
+            counter_rate="1800.00",
             reply_text="We can do a bit less than your offer.",
         ),
-        draft(offered_rate=2150, decision="counter", counter_rate="2000.00"),
+        draft(offered_rate=2150, decision="counter", counter_rate="1800.00"),
     )
 
     email = await process_new_email(client, org_a, body="Load 4521: we can do $2,150.")
@@ -906,16 +906,16 @@ async def test_counter_reply_without_the_counter_rate_is_invalid(
     assert email["status"] == "drafted"
     assert outcomes(email) == [(1, "valid"), (1, "invalid"), (2, "valid")]
     assert (
-        email["llm_calls"][1]["error_message"] == "reply_text must state the counter_rate 2000.00"
+        email["llm_calls"][1]["error_message"] == "reply_text must state the counter_rate 1800.00"
     )
 
 
 @pytest.mark.parametrize(
     ("amount", "decision", "counter_rate", "text"),
     [
-        (2150, "counter", "2000.00", "We can do $2,000 on load 4521."),
-        (2150, "counter", "2000.00", "We can do 2000 on this one."),
-        (2300, "counter", "2000.00", "We can do $2,000 on load 4521, not $2,300."),
+        (2150, "counter", "1800.00", "We can do $1,800 on load 4521."),
+        (2150, "counter", "1800.00", "We can do 1800 on this one."),
+        (2300, "counter", "1800.00", "We can do $1,800 on load 4521, not $2,300."),
         (1900, "accept", None, "Thanks, 1,900 works. Pickup 01/11 at 6."),
     ],
 )

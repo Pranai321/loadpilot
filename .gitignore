@@ -232,3 +232,9 @@ docs/learn/
 *.*.md
 !/docs/**/*.*.md
 Dockerfile.md
+
+# macOS Finder files
+.DS_Store
+
+# macOS Finder files
+.DS_Store

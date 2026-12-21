@@ -7,6 +7,7 @@ from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.agent.conversation import counters_sent, earlier_emails, messages_of, newer_email_id
 from app.agent.llm import LlmClient, get_llm_client
 from app.agent.runner import process_email
 from app.api.loads import get_load_or_404
@@ -16,6 +17,7 @@ from app.gmail.reply import queued_reply, reply_address
 from app.models import InboundEmail
 from app.schemas.carrier import MAX_INTEGER, RowId
 from app.schemas.email import (
+    ConversationMessageRead,
     EmailApprove,
     EmailCreate,
     EmailDetail,
@@ -75,8 +77,8 @@ async def list_emails(
 async def get_email(
     email_id: RowId, session: SessionDep, current_user: CurrentUserDep
 ) -> EmailDetail:
-    """Return one email with its LLM calls and its reply. Another org's email looks like a
-    missing one."""
+    """Return one email with its LLM calls, its reply and the conversation. Another org's
+    email looks like a missing one."""
     query = org_email_query(current_user.org_id, email_id).options(
         selectinload(InboundEmail.llm_calls), selectinload(InboundEmail.reply)
     )
@@ -86,6 +88,14 @@ async def get_email(
     detail = EmailDetail.model_validate(email)
     if email.status in REVIEWABLE_STATUSES:
         detail.reply_to = await reply_address(session, email)
+    detail.newer_email_id = await newer_email_id(session, email)
+    if email.carrier_id is not None and email.load_id is not None:
+        earlier = await earlier_emails(session, email, email.carrier_id, email.load_id)
+        detail.conversation = [
+            ConversationMessageRead.model_validate(message) for message in messages_of(earlier)
+        ]
+        if email.decision == "counter":
+            detail.reply_number = len(counters_sent(earlier)) + 1
     return detail
 
 
@@ -94,7 +104,7 @@ async def process(
     email_id: RowId, session: SessionDep, current_user: CurrentUserDep, llm_client: LlmClientDep
 ) -> EmailDetail:
     """Run the AI agent on a pending email. It stores a draft or sends the email to review.
-    It never sends anything to the carrier."""
+    It never sends anything to the carrier, not even an automatic counter."""
     # The row lock makes a second request for the same email wait, then get 409.
     query = org_email_query(current_user.org_id, email_id).with_for_update()
     email = (await session.execute(query)).scalar_one_or_none()
