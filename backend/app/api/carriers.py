@@ -76,7 +76,11 @@ async def update_carrier(
     carrier_id: RowId, data: CarrierUpdate, session: SessionDep, current_user: CurrentUserDep
 ) -> Carrier:
     carrier = await get_carrier_or_404(session, current_user.org_id, carrier_id, lock=True)
-    for field, value in data.model_dump(exclude_unset=True).items():
+    changes = data.model_dump(exclude_unset=True)
+    if "opted_out" in changes:  # Always false: load offers may be sent again.
+        del changes["opted_out"]
+        carrier.opted_out_at = None
+    for field, value in changes.items():
         setattr(carrier, field, value)
     await commit_carrier(session)
     return carrier

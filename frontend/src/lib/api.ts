@@ -9,6 +9,8 @@ import type {
   EmailStatus,
   LoadCreate,
   LoadListItem,
+  LoadOffers,
+  LoadOffersQueued,
   LoadRead,
   LoadStatus,
   MeResponse,
@@ -228,4 +230,21 @@ export function getCarrier(id: number): Promise<CarrierRead> {
 
 export function createCarrier(data: CarrierCreate): Promise<CarrierRead> {
   return request<CarrierRead>("/api/carriers", { method: "POST", json: data });
+}
+
+/** Undo a carrier's opt-out, so it can get load offers again. */
+export function undoOptOut(id: number): Promise<CarrierRead> {
+  return request<CarrierRead>(`/api/carriers/${id}`, { method: "PATCH", json: { opted_out: false } });
+}
+
+export function getLoadOffers(loadId: number): Promise<LoadOffers> {
+  return request<LoadOffers>(`/api/loads/${loadId}/offers`);
+}
+
+/** Queue an email offering the load to each carrier; the server sends them in the background. */
+export function sendLoadOffers(loadId: number, carrierIds: number[]): Promise<LoadOffersQueued> {
+  return request<LoadOffersQueued>(`/api/loads/${loadId}/offers`, {
+    method: "POST",
+    json: { carrier_ids: carrierIds },
+  });
 }

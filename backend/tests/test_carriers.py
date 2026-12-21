@@ -16,7 +16,7 @@ async def test_create_carrier(client: AsyncClient, org_a: dict[str, str]) -> Non
     carrier = response.json()
     assert carrier.pop("id") > 0
     assert carrier.pop("created_at")
-    assert carrier == CARRIER
+    assert carrier == {**CARRIER, "opted_out": False}
 
 
 async def test_get_carrier(client: AsyncClient, org_a: dict[str, str]) -> None:

@@ -6,6 +6,7 @@ import type { LoadCreate } from "@/lib/types";
 
 import { FormInput } from "./FormInput";
 import { ErrorMessage } from "./ListState";
+import { SendToCarriersPanel } from "./SendToCarriersPanel";
 
 const EMPTY: LoadCreate = {
   reference_number: "",
@@ -20,6 +21,8 @@ export function NewLoadForm({ onCreated, onClose }: { onCreated: () => void; onC
   const [fields, setFields] = useState<LoadCreate>(EMPTY);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // After the load is created, the form becomes the panel that offers it to carriers.
+  const [createdId, setCreatedId] = useState<number | null>(null);
 
   function setField(name: keyof LoadCreate, value: string) {
     setFields({ ...fields, [name]: value });
@@ -30,16 +33,20 @@ export function NewLoadForm({ onCreated, onClose }: { onCreated: () => void; onC
     setBusy(true);
     setError(null);
     try {
-      await createLoad(fields);
+      const load = await createLoad(fields);
       setFields(EMPTY);
       onCreated();
-      onClose();
+      setCreatedId(load.id);
     } catch (err) {
       // 409 duplicate reference and 422 validation errors arrive as readable messages.
       setError(errorMessage(err, "Could not create the load."));
     } finally {
       setBusy(false);
     }
+  }
+
+  if (createdId !== null) {
+    return <SendToCarriersPanel loadId={createdId} onClose={onClose} />;
   }
 
   return (

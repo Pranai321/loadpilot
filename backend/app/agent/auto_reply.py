@@ -86,7 +86,14 @@ def is_clear_offer(email: InboundEmail, load: Load, conversation: Conversation |
 
 
 def is_settled(conversation: Conversation) -> bool:
-    """True if the carrier got all our earlier replies, with the prices that the code set."""
-    return not conversation.price_edited and all(
-        email.reply is not None and email.reply.status == "sent" for email in conversation.answered
+    """True if the carrier got all our earlier replies and our offer, with the prices that the code
+    set."""
+    offer = conversation.offer
+    return (
+        not conversation.price_edited
+        and (offer is None or offer.status == "sent")
+        and all(
+            email.reply is not None and email.reply.status == "sent"
+            for email in conversation.answered
+        )
     )

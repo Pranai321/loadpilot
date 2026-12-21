@@ -1,6 +1,6 @@
-"""Background sender: sends the queued replies, one at a time.
+"""Background sender: sends the queued replies and load offers, one at a time.
 
-A reply is never sent twice. When it is unclear whether Google sent it, it becomes "failed" and a
+An email is never sent twice. When it is unclear whether Google sent it, it becomes "failed" and a
 person checks the Sent folder.
 """
 
@@ -15,8 +15,14 @@ from typing import Any
 
 from sqlalchemy import func, select, update
 
-from app.gmail.client import GmailClient, GmailLoginRequired, GmailNotSent, GmailRejected
-from app.models import OutboundEmail
+from app.gmail.client import (
+    MAYBE_SENT,
+    GmailClient,
+    GmailLoginRequired,
+    GmailNotSent,
+    GmailRejected,
+)
+from app.models import Carrier, Load, OutboundEmail
 from app.worker import SessionFactory
 
 logger = logging.getLogger(__name__)
@@ -24,7 +30,6 @@ logger = logging.getLogger(__name__)
 POLL_SECONDS = 2.0
 RETRY_SECONDS = 30.0  # After an error that a new attempt right away would not fix.
 STALE_AFTER = timedelta(minutes=5)  # Far longer than one send can take.
-MAYBE_SENT = "it may have been sent; check the Sent folder in Gmail"
 
 # 998 is the longest line email allows. The default of 78 would encode a long Message-ID, and the
 # reply could then lose its thread.
@@ -60,6 +65,13 @@ async def send_next(session_factory: SessionFactory, client: GmailClient, org_id
     if reply is None:
         return False
 
+    if reply.kind == "load_offer":
+        # It may have waited in the queue: the load or the carrier may have changed since.
+        reason = await offer_obstacle(session_factory, reply)
+        if reason is not None:
+            await fail(session_factory, reply, reason, "it was not sent")
+            return True
+
     try:
         raw = build_raw(reply.to_email, reply.subject, reply.body, reply.in_reply_to)
     except Exception as error:
@@ -67,7 +79,7 @@ async def send_next(session_factory: SessionFactory, client: GmailClient, org_id
         return True
 
     try:
-        message_id = await client.send_message(raw, reply.gmail_thread_id)
+        sent = await client.send_message(raw, reply.gmail_thread_id)
     except (GmailLoginRequired, GmailNotSent):
         await record(session_factory, reply, status="queued", claimed_at=None)
         raise
@@ -81,10 +93,30 @@ async def send_next(session_factory: SessionFactory, client: GmailClient, org_id
             reply,
             status="sent",
             sent_at=func.now(),
-            gmail_message_id=message_id,
+            gmail_message_id=sent.id,
+            # A load offer started a new thread; the carrier's answer will come in it.
+            gmail_thread_id=reply.gmail_thread_id or sent.thread_id,
             error=None,
         )
     return True
+
+
+async def offer_obstacle(session_factory: SessionFactory, offer: OutboundEmail) -> str | None:
+    """Why a load offer must not be sent now, or None."""
+    async with session_factory() as session:
+        query = (
+            select(Load.status, Carrier.opted_out_at)
+            .join(Carrier, (Carrier.org_id == Load.org_id) & (Carrier.id == offer.carrier_id))
+            .where(Load.org_id == offer.org_id, Load.id == offer.load_id)
+        )
+        row = (await session.execute(query)).one_or_none()
+    if row is None:  # Deleted meanwhile; the offer is deleted with it.
+        return "Load or carrier deleted"
+    if row.status != "open":
+        return "Load is no longer open"
+    if row.opted_out_at is not None:
+        return "Carrier opted out"
+    return None
 
 
 async def fail_stale(session_factory: SessionFactory, org_id: int) -> None:

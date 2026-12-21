@@ -21,3 +21,9 @@ class Carrier(Base):
     mc_number: Mapped[str]
     email: Mapped[str]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # When the carrier asked to stop getting load offers.
+    opted_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def opted_out(self) -> bool:
+        return self.opted_out_at is not None

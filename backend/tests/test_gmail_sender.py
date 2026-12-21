@@ -44,10 +44,11 @@ from app.gmail.client import (
     GmailRejected,
     OneAttempt,
     OneAttemptHttp,
+    SentMessage,
 )
 from app.gmail.poller import poll_once
 from app.gmail.sender import build_raw, run_sender, send_next
-from app.models import InboundEmail, OutboundEmail, User
+from app.models import Carrier, InboundEmail, Load, OutboundEmail, User
 from app.worker import process_next_email
 
 NOW = datetime(2027, 1, 10, 12, 0, tzinfo=UTC)
@@ -148,7 +149,7 @@ async def test_reply_is_sent(sessions: Sessions) -> None:
     status_during_the_call = []
 
     class Client(FakeGmailClient):
-        async def send_message(self, raw: str, thread_id: str) -> str:
+        async def send_message(self, raw: str, thread_id: str | None) -> SentMessage:
             # Read through another connection, so "sending" was really committed.
             status_during_the_call.append((await get_reply(sessions, reply_id)).status)
             return await super().send_message(raw, thread_id)
@@ -309,11 +310,45 @@ async def test_table_rules(sessions: Sessions) -> None:
         ({"org_id": org_a}, "uq_outbound_emails_org_id_inbound_email_id"),
         ({"org_id": org_b}, "fk_outbound_emails_org_id_inbound_emails"),
         ({"org_id": org_a, "status": "lost"}, "ck_outbound_emails_status"),
+        ({"org_id": org_a, "kind": "other"}, "ck_outbound_emails_kind"),
+        ({"org_id": org_a, "kind": "load_offer"}, "ck_outbound_emails_kind_fields"),
     ]:
         async with sessions() as session:
             session.add(OutboundEmail(inbound_email_id=email_id, **row, **values))
             with pytest.raises(IntegrityError, match=constraint):
                 await session.flush()
+
+    # A reply needs its email and thread; a load offer its load, carrier and rate.
+    async with sessions() as session:
+        load_a = (await session.scalars(select(Load.id).where(Load.org_id == org_a))).one()
+        carrier_a = (await session.scalars(select(Carrier.id).where(Carrier.org_id == org_a))).one()
+        carrier_b = (await session.scalars(select(Carrier.id).where(Carrier.org_id == org_b))).one()
+    offer = {**row, "org_id": org_a, "kind": "load_offer", "gmail_thread_id": None, "rate": 1800}
+    for values, constraint in [
+        (
+            {**row, "org_id": org_a, "gmail_thread_id": None, "inbound_email_id": email_id},
+            "ck_outbound_emails_kind_fields",
+        ),
+        (
+            {**offer, "load_id": load_a, "carrier_id": carrier_a, "rate": None},
+            "ck_outbound_emails_kind_fields",
+        ),
+        (
+            {**offer, "load_id": load_a, "carrier_id": carrier_b},
+            "fk_outbound_emails_org_id_carriers",
+        ),
+    ]:
+        async with sessions() as session:
+            session.add(OutboundEmail(**values))
+            with pytest.raises(IntegrityError, match=constraint):
+                await session.flush()
+    async with sessions() as session:
+        session.add(OutboundEmail(**offer, load_id=load_a, carrier_id=carrier_a))
+        await session.commit()
+    async with sessions() as session:
+        session.add(OutboundEmail(**offer, load_id=load_a, carrier_id=carrier_a))
+        with pytest.raises(IntegrityError, match="uq_outbound_emails_load_offer"):
+            await session.flush()
 
 
 async def test_migration_downgrade_and_upgrade(
@@ -335,16 +370,46 @@ async def test_migration_downgrade_and_upgrade(
         await engine.dispose()
         return exists
 
+    org_id = await add_org(sessions)
     async with sessions() as session:
         email = InboundEmail(
-            org_id=await add_org(sessions),
-            from_email=SENDER,
-            subject="Load",
-            body="Hi",
-            status="auto_replied",
+            org_id=org_id, from_email=SENDER, subject="Load", body="Hi", status="auto_replied"
         )
         session.add(email)
         await session.commit()
+    reply_id = await add_reply(sessions, org_id)
+    async with sessions() as session:
+        load_id = (await session.scalars(select(Load.id).where(Load.org_id == org_id))).one()
+        carrier = (await session.scalars(select(Carrier).where(Carrier.org_id == org_id))).one()
+        carrier.opted_out_at = NOW
+        offer = OutboundEmail(
+            org_id=org_id,
+            kind="load_offer",
+            load_id=load_id,
+            carrier_id=carrier.id,
+            rate=1800,
+            to_email=SENDER,
+            subject="Load 4521",
+            body="Rate: $1,800",
+        )
+        session.add(offer)
+        await session.commit()
+
+    async def outbound_ids() -> set[int]:
+        async with sessions() as session:
+            query = select(OutboundEmail.id).where(OutboundEmail.org_id == org_id)
+            return set(await session.scalars(query))
+
+    async def columns(table: str) -> set[str]:
+        engine = create_async_engine(migrated_database_url)
+        async with engine.connect() as connection:
+            names = await connection.exec_driver_sql(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = $1",
+                (table,),
+            )
+            found = set(names.scalars())
+        await engine.dispose()
+        return found
 
     async def email_status() -> str | None:
         async with sessions() as session:
@@ -352,6 +417,15 @@ async def test_migration_downgrade_and_upgrade(
             return await session.scalar(query)
 
     try:
+        alembic("downgrade", "f6a7b8c9d0e1")
+        # The old table cannot hold load offers; the reply stays.
+        assert await outbound_ids() == {reply_id}
+        assert "opted_out_at" not in await columns("carriers")
+        assert "kind" not in await columns("outbound_emails")
+        alembic("upgrade", "head")
+        async with sessions() as session:
+            reply = await session.get_one(OutboundEmail, reply_id)
+            assert (reply.kind, reply.load_id, reply.rate) == ("reply", None, None)
         alembic("downgrade", "e5f6a7b8c9d0")
         assert await email_status() == "approved"  # The old check has no auto_replied.
         alembic("downgrade", "d4e5f6a7b8c9")
@@ -579,7 +653,7 @@ def real_client(server: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 async def test_real_client_sends_in_the_thread(server: Server, real_client: GmailApiClient) -> None:
     server.answer(200, {"id": "new-id", "threadId": "thread-1"})
 
-    assert await real_client.send_message("cmF3", "thread-1") == "new-id"
+    assert await real_client.send_message("cmF3", "thread-1") == SentMessage("new-id", "thread-1")
 
     [request] = server.requests
     head, _, body = request.partition(b"\r\n\r\n")

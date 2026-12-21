@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -22,6 +22,8 @@ class CarrierUpdate(BaseModel):
     name: NonBlankText | None = None
     mc_number: NonBlankText | None = None
     email: Email | None = None
+    # Only false: a broker can undo an opt-out, but only the carrier can opt out (by replying STOP).
+    opted_out: Literal[False] | None = None
 
     @model_validator(mode="after")
     def reject_null(self) -> Self:
@@ -40,3 +42,5 @@ class CarrierRead(BaseModel):
     mc_number: str
     email: str
     created_at: datetime
+    # The carrier asked to get no more load offers.
+    opted_out: bool

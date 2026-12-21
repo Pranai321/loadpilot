@@ -17,6 +17,7 @@ A multi-tenant platform for freight brokerages. An AI agent reads carrier emails
 - ✅ Gmail intake: new emails in a connected inbox are picked up automatically
 - ✅ Gmail replies: an approved reply is sent to the carrier in the same email thread
 - ✅ Negotiation: up to 5 counters per carrier and load; counters are sent automatically, accepts wait for a broker
+- ✅ Load offers: a broker emails a new load to chosen carriers; replies become negotiations
 - ✅ Broker workspace: dashboard, loads and carriers pages
 - ✅ Model comparison: gpt-5.6-luna vs gpt-5.6-terra on 22 labeled emails (accuracy, consistency, latency, cost); reports in evals/results/
 - ⏳ Tradeoff memo for non-engineers
@@ -67,6 +68,7 @@ flowchart LR
 - Gmail intake stores each message once, by its unique Gmail message id, and the brokerage comes from configuration, never from anything in the email.
 - An approved reply is saved in the same transaction as the booking, an automatic counter in the same transaction as the agent's result, and a background sender sends it. An unclear failure, such as a timeout, is never sent again automatically, so a carrier never gets the same reply twice.
 - A human approves or rejects every draft that is not an automatic counter, and the app records who did it and when.
+- Load offers use a fixed template, never AI, and state only the posted rate, never the max. Each carrier gets one offer per load, enforced by a unique index. The offer is the first message and the first step of the negotiation, so the first counter is the second step, and "yes" means the offered rate. A carrier who replies only STOP or UNSUBSCRIBE is opted out without a model call and gets no more offers until a broker undoes it.
 - Deterministic guardrails, found by the model comparison, keep the cheaper model safe: a load reference is found with or without a prefix such as "LD-" or "Load no.", an email that mentions several of the brokerage's loads, or an offer that looks per mile or far below the posted rate, goes to review with its decision cleared, so approving it books nothing, and a load number never counts as a price.
 
 **Testing**
@@ -135,7 +137,7 @@ Open http://localhost:3000 and log in with a user created through `/api/auth/sig
 1. In Google Cloud, enable the Gmail API, set up the OAuth consent screen (add the inbox as a test user) and create an OAuth client of type "Desktop app". Save its JSON file as `~/.loadpilot/client_secret.json`.
 2. From `backend/` with the virtual environment active, run `python -m app.gmail.login`. Log in to the inbox in the browser and allow both permissions. It prints the connected address.
 3. In `.env`, set `GMAIL_POLL_ENABLED=true` and `GMAIL_ORG_ID` to your brokerage's id (`org_id` in `GET /api/auth/me`), then restart the API. The first start also imports the last two days of the inbox.
-4. To send approved replies from this inbox, also set `GMAIL_SEND_ENABLED=true` and restart the API. A reply goes only to a carrier's address stored in LoadPilot.
+4. To send approved replies and load offers from this inbox, also set `GMAIL_SEND_ENABLED=true` and restart the API. An email goes only to a carrier's address stored in LoadPilot. A STOP reply is handled when the agent processes the email, so turn on `AUTO_PROCESS_EMAILS=true` too.
 5. To send counters without an approval, also set `AUTO_SEND_COUNTERS=true` and restart the API. This needs `GMAIL_SEND_ENABLED=true` and `AUTO_PROCESS_EMAILS=true`.
 
 Production would use Gmail push through Pub/Sub instead of polling, and one connected inbox per brokerage.
@@ -168,13 +170,15 @@ cd frontend && npm run lint && npx tsc --noEmit
 | POST | `/api/carriers` | Bearer token | Creates a carrier; 409 if the MC number is already used in the organization |
 | GET | `/api/carriers` | Bearer token | Lists carriers; optional `limit` and `offset` |
 | GET | `/api/carriers/{id}` | Bearer token | Returns one carrier |
-| PATCH | `/api/carriers/{id}` | Bearer token | Changes only the fields sent |
+| PATCH | `/api/carriers/{id}` | Bearer token | Changes only the fields sent; `opted_out: false` undoes a carrier's STOP |
 | DELETE | `/api/carriers/{id}` | Bearer token | Deletes a carrier; its loads stay, without a carrier |
 | POST | `/api/loads` | Bearer token | Creates a load; 409 if the reference number is already used in the organization |
 | GET | `/api/loads` | Bearer token | Lists loads; optional `status`, `carrier_id`, `limit` and `offset` |
 | GET | `/api/loads/{id}` | Bearer token | Returns one load |
 | PATCH | `/api/loads/{id}` | Bearer token | Changes only the fields sent |
-| DELETE | `/api/loads/{id}` | Bearer token | Deletes a load |
+| DELETE | `/api/loads/{id}` | Bearer token | Deletes a load and its load offers |
+| POST | `/api/loads/{id}/offers` | Bearer token | Queues an email offering the load to each of `carrier_ids` (1 to 100); skips carriers who opted out or already got it; 404 for an unknown load or carrier, 409 if the load is not open or sending is off |
+| GET | `/api/loads/{id}/offers` | Bearer token | Whether sending is on, and each carrier the load was offered to, with the email's status, `sent_at` and error |
 | POST | `/api/emails` | Bearer token | Stores an inbound carrier email with status `pending`; stands in for a real mail webhook |
 | GET | `/api/emails` | Bearer token | Lists emails, newest first; optional `status`, `load_id`, `carrier_id`, `limit` and `offset` |
 | GET | `/api/emails/{id}` | Bearer token | Returns one email with its agent results, LLM calls, the status of its reply and the earlier messages about the load |

@@ -6,6 +6,7 @@ import { useState } from "react";
 
 import { AddCarrierForm } from "@/components/AddCarrierForm";
 import { ListState } from "@/components/ListState";
+import { OptedOutBadge } from "@/components/StatusBadge";
 import { listCarriers } from "@/lib/api";
 import { useApiData } from "@/lib/useApiData";
 
@@ -54,6 +55,7 @@ export default function CarriersPage() {
                         <Link href={`/carriers/${carrier.id}`} className="hover:text-indigo-600">
                           {carrier.name}
                         </Link>
+                        {carrier.opted_out && <OptedOutBadge className="ml-2" />}
                       </td>
                       <td className="px-5 py-3 text-slate-700">{carrier.mc_number}</td>
                       <td className="px-5 py-3 text-slate-700">{carrier.email}</td>

@@ -7,17 +7,18 @@ from app.core.config import settings
 from app.models import Carrier, InboundEmail, OutboundEmail
 
 
+def can_send(org_id: int) -> bool:
+    """True if this organization's emails are sent from the connected inbox."""
+    return settings.gmail_send_enabled and org_id == settings.gmail_org_id
+
+
 async def reply_address(session: AsyncSession, email: InboundEmail) -> str | None:
     """The address a reply is sent to, or None if it cannot be emailed.
 
     It is always a carrier's address stored for this org, never one written in the email: an
     email can name any address, for example in Reply-To.
     """
-    if (
-        not settings.gmail_send_enabled
-        or email.org_id != settings.gmail_org_id
-        or email.gmail_thread_id is None
-    ):
+    if not can_send(email.org_id) or email.gmail_thread_id is None:
         return None
     query = select(Carrier.email).where(Carrier.org_id == email.org_id)
     if email.carrier_id is not None:
