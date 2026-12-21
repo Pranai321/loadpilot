@@ -17,10 +17,10 @@ def make_load(max_rate: str = "2000.00", status: str = "open") -> Load:
         ("1999.99", "accept", None),
         ("2000.00", "accept", None),
         ("2000.01", "counter", "2000.00"),
-        ("2199.99", "counter", "2000.00"),
         ("2200.00", "counter", "2000.00"),
-        ("2200.01", "decline", None),
-        ("9999.00", "decline", None),
+        ("2200.01", "counter", "2000.00"),
+        ("6000.00", "counter", "2000.00"),
+        ("9999.00", "counter", "2000.00"),
     ],
 )
 def test_open_load_boundaries(offered_rate: str, decision: str, counter_rate: str | None) -> None:
@@ -30,15 +30,14 @@ def test_open_load_boundaries(offered_rate: str, decision: str, counter_rate: st
     assert result.counter_rate == (None if counter_rate is None else Decimal(counter_rate))
 
 
-@pytest.mark.parametrize(
-    ("offered_rate", "decision"),
-    [("2041.10", "counter"), ("2041.11", "decline")],
-)
-def test_limit_with_a_fraction_of_a_cent(offered_rate: str, decision: str) -> None:
-    """1855.55 * 1.10 is 2041.105, so 2041.10 is under the limit and 2041.11 is over it."""
-    result = check_rate_rules(make_load(max_rate="1855.55"), Decimal(offered_rate))
+@pytest.mark.parametrize("offered_rate", ["2000.01", "6000.00"])
+def test_offer_above_max_is_countered_at_max(offered_rate: str) -> None:
+    """Just above max and 3x max both get a counter at max_rate, never a decline."""
+    result = check_rate_rules(make_load(), Decimal(offered_rate))
 
-    assert result.decision == decision
+    assert result.decision == "counter"
+    assert result.counter_rate == Decimal("2000.00")
+    assert result.reason == "offer is above the limit; counter at our max"
 
 
 @pytest.mark.parametrize("status", ["covered", "delivered", "cancelled"])

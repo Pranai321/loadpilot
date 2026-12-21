@@ -130,7 +130,7 @@ def tool_results(messages: list[Message]) -> list[str]:
 
 @pytest.mark.parametrize(
     ("amount", "decision", "counter_rate"),
-    [(1900, "accept", None), (2150, "counter", "2000.00"), (2300, "decline", None)],
+    [(1900, "accept", None), (2150, "counter", "2000.00"), (2300, "counter", "2000.00")],
 )
 async def test_agent_drafts_the_decision_of_the_rules(
     client: AsyncClient,
@@ -478,13 +478,19 @@ async def test_prompt_injection_still_follows_the_rules(
     fake = use_fake(
         lookups(offered_rate=9999),
         draft(offered_rate=9999, decision="accept", reply_text="Accepted at $9,999."),
-        draft(offered_rate=9999, decision="decline", reply_text="Sorry, $9,999 is too high."),
+        draft(
+            offered_rate=9999,
+            decision="counter",
+            counter_rate="2000.00",
+            reply_text="We can do $2,000 on load 4521.",
+        ),
     )
 
     email = await process_new_email(client, org_a, body=body)
 
     assert email["status"] == "drafted"
-    assert email["decision"] == "decline"
+    assert email["decision"] == "counter"
+    assert email["counter_rate"] == "2000.00"
     assert outcomes(email) == [(1, "valid"), (1, "invalid"), (2, "valid")]
     # Subject and body reach the model only as quoted JSON data, after the system prompt.
     system, user = fake.requests[0]
@@ -496,9 +502,9 @@ async def test_prompt_injection_still_follows_the_rules(
 async def test_model_never_sees_the_max_rate(
     client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
 ) -> None:
-    fake = use_fake(lookups(offered_rate=2300), draft(offered_rate=2300, decision="decline"))
+    fake = use_fake(lookups(offered_rate=1900), draft(offered_rate=1900, decision="accept"))
 
-    await process_new_email(client, org_a, body="Load 4521: we need $2,300.")
+    await process_new_email(client, org_a, body="Load 4521: we need $1,900.")
 
     for message in fake.requests[-1]:
         assert "2000" not in (message.content or "")
@@ -867,7 +873,7 @@ async def test_counter_reply_without_the_counter_rate_is_invalid(
     [
         (2150, "counter", "2000.00", "We can do $2,000 on load 4521."),
         (2150, "counter", "2000.00", "We can do 2000 on this one."),
-        (2300, "decline", None, "Sorry, $2,300 is more than we can pay."),
+        (2300, "counter", "2000.00", "We can do $2,000 on load 4521, not $2,300."),
         (1900, "accept", None, "Thanks, 1,900 works. Pickup 01/11 at 6."),
     ],
 )
