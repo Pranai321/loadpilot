@@ -54,6 +54,7 @@ flowchart LR
 
 **AI agent**
 - The LLM only looks things up and drafts. Accept, counter or decline comes from plain Python rate rules, and the agent's answer must match them.
+- Every offer above the load's max rate gets a counter at the max, so the agent negotiates instead of walking away; decline is only for a load that is no longer open.
 - Every model output is parsed with Pydantic and checked against the email: the offered rate and the load number must appear in it. Invalid output gets one retry with the error, then goes to the human review queue.
 - An unknown load or sender, low confidence, a provider error or too many steps also go to review, with a reason. Nothing is sent automatically.
 - Tools are bound to the email's organization in code: the model never supplies `org_id` and never sees a load's maximum rate.
