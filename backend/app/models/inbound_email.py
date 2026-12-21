@@ -22,6 +22,8 @@ class InboundEmail(Base):
     __tablename__ = "inbound_emails"
     __table_args__ = (
         UniqueConstraint("org_id", "id"),
+        # Polling the same Gmail message twice never stores it twice.
+        UniqueConstraint("org_id", "gmail_message_id"),
         CheckConstraint(
             "status IN ('pending', 'drafted', 'needs_review', 'approved', 'rejected')",
             name="status",
@@ -58,6 +60,12 @@ class InboundEmail(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     status: Mapped[str] = mapped_column(server_default="pending")
+
+    # Set only for emails from Gmail. The thread id and the email's own Message-ID header are
+    # needed to reply in the same thread.
+    gmail_message_id: Mapped[str | None]
+    gmail_thread_id: Mapped[str | None]
+    message_id_header: Mapped[str | None] = mapped_column(Text)
 
     # Filled in by the AI agent.
     carrier_id: Mapped[int | None]

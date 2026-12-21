@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -14,6 +14,8 @@ from app.agent.llm import get_llm_client
 from app.api import auth, carriers, dashboard, emails, loads
 from app.core.config import settings
 from app.core.db import SessionLocal, get_session
+from app.gmail.client import GmailApiClient
+from app.gmail.poller import run_poller
 from app.worker import run_worker
 
 logger = logging.getLogger(__name__)
@@ -34,17 +36,39 @@ def start_worker() -> asyncio.Task[None] | None:
     return asyncio.create_task(run_worker(SessionLocal, llm_client, settings.worker_poll_seconds))
 
 
+def start_poller() -> asyncio.Task[None] | None:
+    """Start the Gmail poller if it is switched on and configured. The poller itself checks that
+    the organization exists, so an unreachable database only delays it."""
+    if not settings.gmail_poll_enabled:
+        return None
+    if settings.gmail_org_id is None:
+        logger.warning(
+            "GMAIL_POLL_ENABLED is on, but GMAIL_ORG_ID is missing: the Gmail poller is not running"
+        )
+        return None
+    if not settings.gmail_token_file.is_file():
+        logger.warning(
+            "GMAIL_POLL_ENABLED is on, but the token file is missing: the Gmail poller is not "
+            "running. Run python -m app.gmail.login from backend/, then restart the API"
+        )
+        return None
+    client = GmailApiClient(settings.gmail_token_file)
+    return asyncio.create_task(
+        run_poller(SessionLocal, client, settings.gmail_org_id, settings.gmail_poll_seconds)
+    )
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Run the email worker for as long as the API runs."""
-    worker = start_worker()
+    """Run the email worker and the Gmail poller for as long as the API runs."""
+    tasks = [task for task in (start_worker(), start_poller()) if task is not None]
     try:
         yield
     finally:
-        if worker is not None:
-            worker.cancel()
-            with suppress(asyncio.CancelledError):
-                await worker
+        for task in tasks:
+            task.cancel()
+        # Waits for all of them, also when one ended early or failed.
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 app = FastAPI(title="LoadPilot API", lifespan=lifespan)
