@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { Field } from "@/components/Field";
 import { ErrorMessage, ListState } from "@/components/ListState";
 import { OfferTable } from "@/components/OfferTable";
-import { LoadStatusBadge } from "@/components/StatusBadge";
-import { getCarrier, listEmails, listLoads } from "@/lib/api";
-import { formatDate, formatMoney } from "@/lib/format";
+import { LoadStatusBadge, OptedOutBadge } from "@/components/StatusBadge";
+import { getCarrier, listEmails, listLoads, undoOptOut } from "@/lib/api";
+import { errorMessage, formatDate, formatMoney } from "@/lib/format";
 import { useApiData } from "@/lib/useApiData";
 
 export default function CarrierDetailPage() {
@@ -19,7 +19,22 @@ export default function CarrierDetailPage() {
   const fetchCarrier = useCallback(() => getCarrier(carrierId), [carrierId]);
   const fetchOffers = useCallback(() => listEmails({ carrierId }), [carrierId]);
   const fetchLoads = useCallback(() => listLoads({ carrierId }), [carrierId]);
-  const [carrier] = useApiData(fetchCarrier);
+  const [carrier, reloadCarrier] = useApiData(fetchCarrier);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  async function handleUndoOptOut() {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await undoOptOut(carrierId);
+      reloadCarrier();
+    } catch (err) {
+      setActionError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
   const [offers] = useApiData(fetchOffers);
   const [loads] = useApiData(fetchLoads);
   const carrierNames = useMemo(
@@ -37,9 +52,31 @@ export default function CarrierDetailPage() {
       {carrier.status === "error" && <ErrorMessage message={carrier.error} className="mt-6" />}
       {carrier.status === "ready" && (
         <div className="card mt-4 p-6">
-          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-            {carrier.data.name}
-          </h1>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
+              {carrier.data.name}
+            </h1>
+            {carrier.data.opted_out && (
+              <div className="flex flex-wrap items-center gap-2">
+                <OptedOutBadge />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={handleUndoOptOut}
+                  className="btn-secondary"
+                >
+                  Undo opt-out
+                </button>
+              </div>
+            )}
+          </div>
+          {carrier.data.opted_out && (
+            <p className="mt-2 text-sm text-slate-500">
+              This carrier replied STOP and gets no load offers. Undo only if they asked for offers
+              again.
+            </p>
+          )}
+          {actionError && <ErrorMessage message={actionError} className="mt-4" />}
           <dl className="mt-6 grid gap-4 sm:grid-cols-2">
             <Field label="MC number">{carrier.data.mc_number}</Field>
             <Field label="Email">{carrier.data.email}</Field>

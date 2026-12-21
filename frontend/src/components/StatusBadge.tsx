@@ -18,6 +18,17 @@ export const STATUS_LABELS: Record<EmailStatus, string> = {
   auto_replied: "Auto-replied",
 };
 
+/** The carrier replied STOP to a load offer. */
+export function OptedOutBadge({ className = "" }: { className?: string }) {
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-semibold text-slate-600 ${className}`}
+    >
+      Opted out
+    </span>
+  );
+}
+
 export function StatusBadge({ status }: { status: EmailStatus }) {
   return (
     <span

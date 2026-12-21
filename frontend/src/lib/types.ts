@@ -104,6 +104,35 @@ export interface CarrierRead {
   mc_number: string;
   email: string;
   created_at: string;
+  /** The carrier replied STOP: it gets no more load offers. */
+  opted_out: boolean;
+}
+
+// --- Load offers ---
+
+export type OfferSkipReason = "Opted out" | "Already offered";
+
+export interface LoadOffersQueued {
+  /** Carrier ids. */
+  queued: number[];
+  skipped: { carrier_id: number; reason: OfferSkipReason }[];
+}
+
+export interface LoadOfferRead {
+  carrier_id: number;
+  carrier_name: string;
+  to_email: string;
+  rate: string;
+  status: ReplyStatus;
+  created_at: string;
+  sent_at: string | null;
+  error: string | null;
+}
+
+export interface LoadOffers {
+  /** False when this brokerage's emails are not sent, so new offers are refused. */
+  sending_enabled: boolean;
+  offers: LoadOfferRead[];
 }
 
 // --- Loads ---
