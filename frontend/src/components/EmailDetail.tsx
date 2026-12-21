@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { approveEmail, getEmail, rejectEmail } from "@/lib/api";
 import { REFRESH_MS, startPolling } from "@/lib/poll";
-import type { EmailDetail as EmailDetailData } from "@/lib/types";
+import type { EmailDetail as EmailDetailData, ReplyRead } from "@/lib/types";
 
 import { formatTime } from "./EmailList";
 import { StatusBadge } from "./StatusBadge";
@@ -28,6 +28,30 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">{label}</dt>
       <dd className="mt-0.5 text-sm text-slate-800">{children}</dd>
     </div>
+  );
+}
+
+/** What happened to the approved reply. The email keeps refreshing, so this updates by itself. */
+function ReplyStatusLine({ reply }: { reply: ReplyRead }) {
+  if (reply.status === "failed") {
+    return (
+      <p className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">
+        <span className="font-semibold">Reply to {reply.to_email} failed:</span> {reply.error}
+      </p>
+    );
+  }
+  if (reply.status === "sent") {
+    return (
+      <p className="text-sm text-emerald-700">
+        Sent to {reply.to_email}
+        {reply.sent_at && ` at ${formatTime(reply.sent_at)}`}
+      </p>
+    );
+  }
+  return (
+    <p className="text-sm text-slate-500">
+      {reply.status === "queued" ? "Waiting to send..." : "Sending..."}
+    </p>
   );
 }
 
@@ -191,6 +215,16 @@ export function EmailDetail({ emailId, onChanged }: EmailDetailProps) {
           </p>
         )}
 
+        {email.reply && <ReplyStatusLine reply={email.reply} />}
+
+        {reviewable && !rejecting && (
+          <p className="text-sm text-slate-500">
+            {email.reply_to
+              ? `Will be sent to ${email.reply_to}`
+              : "This reply will not be emailed"}
+          </p>
+        )}
+
         {rejecting ? (
           <div className="space-y-3 rounded-xl border border-red-100 bg-red-50/40 p-4">
             <label className="block">
@@ -234,7 +268,7 @@ export function EmailDetail({ emailId, onChanged }: EmailDetailProps) {
                   onClick={() => run(() => approveEmail(email.id, replyText))}
                   className="btn-primary"
                 >
-                  Approve
+                  {email.reply_to ? "Approve and send" : "Approve"}
                 </button>
                 <button
                   type="button"

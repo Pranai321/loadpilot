@@ -16,6 +16,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
 from app.models.llm_call import LlmCall
+from app.models.outbound_email import OutboundEmail
 
 
 class InboundEmail(Base):
@@ -82,3 +83,4 @@ class InboundEmail(Base):
     rejection_reason: Mapped[str | None] = mapped_column(Text)
 
     llm_calls: Mapped[list[LlmCall]] = relationship(viewonly=True, order_by=LlmCall.id)
+    reply: Mapped[OutboundEmail | None] = relationship(viewonly=True)

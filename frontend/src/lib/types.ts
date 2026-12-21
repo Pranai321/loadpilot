@@ -3,6 +3,7 @@
 export type EmailStatus = "pending" | "drafted" | "needs_review" | "approved" | "rejected";
 export type Decision = "accept" | "counter" | "decline";
 export type LlmOutcome = "valid" | "invalid" | "error";
+export type ReplyStatus = "queued" | "sending" | "sent" | "failed";
 export type LoadStatus = "open" | "covered" | "delivered" | "cancelled";
 
 export interface TokenResponse {
@@ -52,10 +53,20 @@ export interface LlmCallRead {
   created_at: string;
 }
 
+export interface ReplyRead {
+  status: ReplyStatus;
+  to_email: string;
+  error: string | null;
+  sent_at: string | null;
+}
+
 export interface EmailDetail extends EmailRead {
   draft_reply: string | null;
   review_reason: string | null;
   llm_calls: LlmCallRead[];
+  /** Where an approval would send the reply; null when it would not be emailed. */
+  reply_to: string | null;
+  reply: ReplyRead | null;
 }
 
 // --- Carriers ---

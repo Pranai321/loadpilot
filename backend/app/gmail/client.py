@@ -1,6 +1,8 @@
-"""Reads messages from one Gmail inbox."""
+"""Reads messages from one Gmail inbox, and sends replies from it."""
 
 import asyncio
+import http.client
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,18 +15,51 @@ from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 
-# gmail.send is only for replying, which is not built yet. Nothing in this module sends.
+# gmail.send is only for the replies that a broker approved.
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.send",
 ]
 INBOX_QUERY = "in:inbox newer_than:2d"
 PAGE_SIZE = 500  # The most Gmail allows.
+RATE_LIMIT_REASONS = {"rateLimitExceeded", "userRateLimitExceeded"}
 TIMEOUT = 20  # Seconds for one network operation. Stopping the API can wait this long.
 
 
 class GmailLoginRequired(Exception):
     """The saved login is missing, expired or revoked. Only a new login fixes it."""
+
+
+class GmailNotSent(Exception):
+    """The email was definitely not sent, so trying again is safe. The message is only the cause's
+    type or HTTP status."""
+
+
+class GmailRejected(Exception):
+    """Gmail refused the email, so trying again would not help. The message is only the HTTP
+    status."""
+
+
+class OneAttempt:
+    """Makes a lost connection an error. Without it, httplib2 sends a request again when the server
+    closes the connection without an answer, and the carrier could get the same email twice."""
+
+    def getresponse(self) -> Any:
+        try:
+            return super().getresponse()  # type: ignore[misc]
+        except http.client.HTTPException:
+            raise ConnectionError("no answer") from None
+
+
+class OneAttemptConnection(OneAttempt, httplib2.HTTPSConnectionWithTimeout):
+    pass
+
+
+class OneAttemptHttp(httplib2.Http):
+    connection_type: type = OneAttemptConnection
+
+    def request(self, *args: Any, **kwargs: Any) -> Any:
+        return super().request(*args, **{**kwargs, "connection_type": self.connection_type})
 
 
 @dataclass(frozen=True)
@@ -43,6 +78,12 @@ class GmailClient(Protocol):
 
     async def get_message(self, message_id: str) -> GmailMessage: ...
 
+    async def send_message(self, raw: str, thread_id: str) -> str:
+        """Send an email in a thread and return its message id. GmailLoginRequired and GmailNotSent
+        mean it was definitely not sent, GmailRejected that Gmail refused it. After any other
+        error, it may have been sent."""
+        ...
+
 
 class GmailApiClient:
     """The real client. Google's library is blocking, so every call runs in a thread. Make one
@@ -51,12 +92,16 @@ class GmailApiClient:
     def __init__(self, token_file: Path) -> None:
         self.token_file = token_file
         self._service: Any = None
+        self._credentials: Any = None
 
     async def list_message_ids(self) -> list[str]:
         return await asyncio.to_thread(self._with_login, self._list_message_ids)
 
     async def get_message(self, message_id: str) -> GmailMessage:
         return await asyncio.to_thread(self._with_login, self._get_message, message_id)
+
+    async def send_message(self, raw: str, thread_id: str) -> str:
+        return await asyncio.to_thread(self._with_login, self._send_message, raw, thread_id)
 
     def _connect(self) -> Any:
         """Read the token file. The access token is later refreshed in memory only."""
@@ -65,8 +110,11 @@ class GmailApiClient:
         except (FileNotFoundError, ValueError):
             # "from None": the original error could show parts of the file.
             raise GmailLoginRequired from None
-        http = google_auth_httplib2.AuthorizedHttp(credentials, http=httplib2.Http(timeout=TIMEOUT))
-        return build("gmail", "v1", http=http, cache_discovery=False)
+        self._credentials = credentials
+        authorized = google_auth_httplib2.AuthorizedHttp(
+            credentials, http=httplib2.Http(timeout=TIMEOUT)
+        )
+        return build("gmail", "v1", http=authorized, cache_discovery=False)
 
     def _with_login(self, call: Any, *args: str) -> Any:
         """Make a call. After a login error, the next call reads the token file again, so a new
@@ -108,16 +156,63 @@ class GmailApiClient:
             raw=data["raw"],
         )
 
+    def _refresh_access_token(self) -> None:
+        """A step of its own before sending: an error here means nothing was sent."""
+        if self._credentials.valid:
+            return
+        try:
+            self._credentials.refresh(google_auth_httplib2.Request(httplib2.Http(timeout=TIMEOUT)))
+        except Exception as error:
+            if isinstance(error, RefreshError) and not error.retryable:
+                raise  # _with_login asks for a new login.
+            raise GmailNotSent(type(error).__name__) from None
+
+    def _send_message(self, service: Any, raw: str, thread_id: str) -> str:
+        self._refresh_access_token()
+        body = {"raw": raw, "threadId": thread_id}
+        request = service.users().messages().send(userId="me", body=body)
+        self._credentials.apply(request.headers)
+        try:
+            # A new connection each time: Google may have closed an old one, and that would look
+            # like an email that may have been sent.
+            sent = request.execute(http=OneAttemptHttp(timeout=TIMEOUT), num_retries=0)
+        except (httplib2.ServerNotFoundError, ConnectionRefusedError) as error:
+            raise GmailNotSent(type(error).__name__) from None
+        except HttpError as error:
+            status = error.resp.status
+            if status == 429 or (status == 403 and is_rate_limit(error)):
+                raise GmailNotSent(f"HTTP {status}") from None
+            # 401 is left to _with_login. 408 is a timeout, so it is not a clear answer.
+            if 400 <= status < 500 and status not in (401, 408):
+                raise GmailRejected(f"HTTP {status}") from None
+            raise
+        return sent["id"]
+
+
+def is_rate_limit(error: HttpError) -> bool:
+    try:
+        reasons = {item["reason"] for item in json.loads(error.content)["error"]["errors"]}
+    except (ValueError, KeyError, TypeError):
+        return False
+    return bool(reasons & RATE_LIMIT_REASONS)
+
 
 class FakeGmailClient:
-    """An inbox in memory, for tests. An id in `errors` raises that error when it is fetched."""
+    """An inbox in memory, for tests. An id in `errors` raises that error when it is fetched. Each
+    attempt to send uses up one of `send_errors`; when none are left, sending works."""
 
     def __init__(
-        self, messages: Sequence[GmailMessage], errors: dict[str, Exception] | None = None
+        self,
+        messages: Sequence[GmailMessage] = (),
+        errors: dict[str, Exception] | None = None,
+        send_errors: Sequence[Exception] = (),
     ) -> None:
         self.messages = {message.id: message for message in messages}
         self.errors = errors or {}
         self.fetched: list[str] = []
+        self.send_errors = list(send_errors)
+        self.send_attempts = 0
+        self.sent: list[tuple[str, str]] = []  # (raw, thread_id)
 
     async def list_message_ids(self) -> list[str]:
         # Newest first, like Gmail.
@@ -128,3 +223,10 @@ class FakeGmailClient:
         if message_id in self.errors:
             raise self.errors[message_id]
         return self.messages[message_id]
+
+    async def send_message(self, raw: str, thread_id: str) -> str:
+        self.send_attempts += 1
+        if self.send_errors:
+            raise self.send_errors.pop(0)
+        self.sent.append((raw, thread_id))
+        return f"sent-{len(self.sent)}"

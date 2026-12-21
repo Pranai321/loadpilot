@@ -19,6 +19,7 @@ NoNul = AfterValidator(reject_nul)
 EmailStatus = Literal["pending", "drafted", "needs_review", "approved", "rejected"]
 Decision = Literal["accept", "counter", "decline"]
 LlmOutcome = Literal["valid", "invalid", "error"]
+ReplyStatus = Literal["queued", "sending", "sent", "failed"]
 
 
 class EmailCreate(BaseModel):
@@ -77,7 +78,19 @@ class LlmCallRead(BaseModel):
     created_at: datetime
 
 
+class ReplyRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    status: ReplyStatus
+    to_email: str
+    error: str | None
+    sent_at: datetime | None
+
+
 class EmailDetail(EmailRead):
     draft_reply: str | None
     review_reason: str | None
     llm_calls: list[LlmCallRead]
+    # Where an approval would send the reply; null when it would not be emailed.
+    reply_to: str | None = None
+    reply: ReplyRead | None

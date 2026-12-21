@@ -21,6 +21,8 @@ NO_RESULTS = {
     "draft_reply": None,
     "review_reason": None,
     "llm_calls": [],
+    "reply_to": None,
+    "reply": None,
 }
 
 
