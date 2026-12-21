@@ -12,6 +12,7 @@ from app.agent.runner import process_email
 from app.api.loads import get_load_or_404
 from app.core.db import get_session
 from app.core.security import CurrentUser, get_current_user
+from app.gmail.reply import queued_reply, reply_address
 from app.models import InboundEmail
 from app.schemas.carrier import MAX_INTEGER, RowId
 from app.schemas.email import (
@@ -73,23 +74,27 @@ async def list_emails(
 @router.get("/{email_id}", response_model=EmailDetail)
 async def get_email(
     email_id: RowId, session: SessionDep, current_user: CurrentUserDep
-) -> InboundEmail:
-    """Return one email with its LLM calls. Another org's email looks like a missing one."""
+) -> EmailDetail:
+    """Return one email with its LLM calls and its reply. Another org's email looks like a
+    missing one."""
     query = org_email_query(current_user.org_id, email_id).options(
-        selectinload(InboundEmail.llm_calls)
+        selectinload(InboundEmail.llm_calls), selectinload(InboundEmail.reply)
     )
     email = (await session.execute(query)).scalar_one_or_none()
     if email is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Email not found")
-    return email
+    detail = EmailDetail.model_validate(email)
+    if email.status in REVIEWABLE_STATUSES:
+        detail.reply_to = await reply_address(session, email)
+    return detail
 
 
 @router.post("/{email_id}/process", response_model=EmailDetail)
 async def process(
     email_id: RowId, session: SessionDep, current_user: CurrentUserDep, llm_client: LlmClientDep
-) -> InboundEmail:
+) -> EmailDetail:
     """Run the AI agent on a pending email. It stores a draft or sends the email to review.
-    Nothing is ever sent to the carrier."""
+    It never sends anything to the carrier."""
     # The row lock makes a second request for the same email wait, then get 409.
     query = org_email_query(current_user.org_id, email_id).with_for_update()
     email = (await session.execute(query)).scalar_one_or_none()
@@ -145,9 +150,10 @@ async def book_load_if_accepted(
 @router.post("/{email_id}/approve", response_model=EmailDetail)
 async def approve(
     email_id: RowId, data: EmailApprove, session: SessionDep, current_user: CurrentUserDep
-) -> InboundEmail:
-    """Record that a human approved the reply, optionally edited. Nothing is sent.
-    Approving an accept draft books its load in the same transaction."""
+) -> EmailDetail:
+    """Record that a human approved the reply, optionally edited. The same transaction books the
+    load of an accept draft and queues the reply for the background sender, if it can be emailed.
+    This endpoint never calls Google."""
     email = await get_email_for_review(session, current_user, email_id)
     if data.reply_text is not None:
         email.draft_reply = data.reply_text
@@ -157,8 +163,11 @@ async def approve(
             detail="Email has no draft reply; send reply_text",
         )
 
-    # On 409 this rolls back, so the edited reply is discarded too.
+    # On 409 this rolls back, so the edited reply is discarded too and nothing is queued.
     await book_load_if_accepted(session, current_user, email)
+    reply = await queued_reply(session, email)
+    if reply is not None:
+        session.add(reply)
     record_review(email, current_user, "approved")
     await session.commit()
     return await get_email(email_id, session, current_user)
@@ -167,7 +176,7 @@ async def approve(
 @router.post("/{email_id}/reject", response_model=EmailDetail)
 async def reject(
     email_id: RowId, data: EmailReject, session: SessionDep, current_user: CurrentUserDep
-) -> InboundEmail:
+) -> EmailDetail:
     """Record that a human rejected the draft. The agent's review_reason is kept."""
     email = await get_email_for_review(session, current_user, email_id)
     email.rejection_reason = data.reason

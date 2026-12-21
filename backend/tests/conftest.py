@@ -29,9 +29,10 @@ Sessions = async_sessionmaker[AsyncSession]
 
 
 @pytest.fixture(autouse=True)
-def gmail_poller_off(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Never contact Google from a test, even if .env switches the poller on."""
+def gmail_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never contact Google from a test, even if .env switches the poller or the sender on."""
     monkeypatch.setattr(settings, "gmail_poll_enabled", False)
+    monkeypatch.setattr(settings, "gmail_send_enabled", False)
 
 
 @pytest.fixture(scope="session")

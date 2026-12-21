@@ -15,6 +15,7 @@ A multi-tenant platform for freight brokerages. An AI agent reads carrier emails
 - ✅ Next.js review queue (login, approve/reject)
 - ✅ Automatic processing: a background worker runs the agent on every new email
 - ✅ Gmail intake: new emails in a connected inbox are picked up automatically
+- ✅ Gmail replies: an approved reply is sent to the carrier in the same email thread
 - ✅ Broker workspace: dashboard, loads and carriers pages
 - ✅ Model comparison: gpt-5.6-luna vs gpt-5.6-terra on 22 labeled emails (accuracy, consistency, latency, cost); reports in evals/results/
 - ⏳ Tradeoff memo for non-engineers
@@ -58,10 +59,11 @@ flowchart LR
 - The LLM only looks things up and drafts. Accept, counter or decline comes from plain Python rate rules, and the agent's answer must match them.
 - Every offer above the load's max rate gets a counter at the max, so the agent negotiates instead of walking away; decline is only for a load that is no longer open.
 - Every model output is parsed with Pydantic and checked against the email: the offered rate and the load number must appear in it. Invalid output gets one retry with the error, then goes to the human review queue.
-- An unknown load or sender, low confidence, a provider error or too many steps also go to review, with a reason. Nothing is sent automatically.
+- An unknown load or sender, low confidence, a provider error or too many steps also go to review, with a reason. Nothing is sent without a broker's approval.
 - Tools are bound to the email's organization in code: the model never supplies `org_id` and never sees a load's maximum rate.
 - The background worker takes the oldest pending email with `FOR UPDATE SKIP LOCKED`, so several workers can run at once without processing the same email twice, and an email whose worker stops halfway stays pending.
 - Gmail intake stores each message once, by its unique Gmail message id, and the brokerage comes from configuration, never from anything in the email.
+- An approved reply is saved in the same transaction as the booking, and a background sender sends it. An unclear failure, such as a timeout, is never sent again automatically, so a carrier never gets the same reply twice.
 - A human approves or rejects every draft, and the app records who did it and when.
 - Deterministic guardrails, found by the model comparison, keep the cheaper model safe: a load reference is found with or without a prefix such as "LD-" or "Load no.", an email that mentions several of the brokerage's loads, or an offer that looks per mile or far below the posted rate, goes to review with its decision cleared, so approving it books nothing, and a load number never counts as a price.
 
@@ -126,11 +128,12 @@ npm run dev
 
 Open http://localhost:3000 and log in with a user created through `/api/auth/signup`.
 
-**Connect a Gmail inbox** (optional; read only, nothing is sent)
+**Connect a Gmail inbox** (optional; a reply is sent only after a broker approves it)
 
 1. In Google Cloud, enable the Gmail API, set up the OAuth consent screen (add the inbox as a test user) and create an OAuth client of type "Desktop app". Save its JSON file as `~/.loadpilot/client_secret.json`.
 2. From `backend/` with the virtual environment active, run `python -m app.gmail.login`. Log in to the inbox in the browser and allow both permissions. It prints the connected address.
 3. In `.env`, set `GMAIL_POLL_ENABLED=true` and `GMAIL_ORG_ID` to your brokerage's id (`org_id` in `GET /api/auth/me`), then restart the API. The first start also imports the last two days of the inbox.
+4. To send approved replies from this inbox, also set `GMAIL_SEND_ENABLED=true` and restart the API. A reply goes only to a carrier's address stored in LoadPilot.
 
 Production would use Gmail push through Pub/Sub instead of polling, and one connected inbox per brokerage.
 
@@ -171,9 +174,9 @@ cd frontend && npm run lint && npx tsc --noEmit
 | DELETE | `/api/loads/{id}` | Bearer token | Deletes a load |
 | POST | `/api/emails` | Bearer token | Stores an inbound carrier email with status `pending`; stands in for a real mail webhook |
 | GET | `/api/emails` | Bearer token | Lists emails, newest first; optional `status`, `load_id`, `carrier_id`, `limit` and `offset` |
-| GET | `/api/emails/{id}` | Bearer token | Returns one email with its agent results and LLM calls |
+| GET | `/api/emails/{id}` | Bearer token | Returns one email with its agent results, LLM calls and the status of its reply |
 | POST | `/api/emails/{id}/process` | Bearer token | Runs the AI agent on a `pending` email: stores a draft or sends it to review; 409 if not pending, 503 if OpenAI is not configured |
-| POST | `/api/emails/{id}/approve` | Bearer token | Approves a `drafted` or `needs_review` email; optional `reply_text` replaces the draft; 422 if there is no draft and no `reply_text`, 409 if not awaiting review. Nothing is sent |
+| POST | `/api/emails/{id}/approve` | Bearer token | Approves a `drafted` or `needs_review` email; optional `reply_text` replaces the draft; 422 if there is no draft and no `reply_text`, 409 if not awaiting review. With `GMAIL_SEND_ENABLED`, the reply to a Gmail email is queued and sent to the carrier |
 | POST | `/api/emails/{id}/reject` | Bearer token | Rejects a `drafted` or `needs_review` email with a required `reason`; 409 if not awaiting review |
 | GET | `/api/dashboard/summary` | Bearer token | Load counts by status, inbound email counts by status, and the 10 newest emails with their load reference and carrier name |
 

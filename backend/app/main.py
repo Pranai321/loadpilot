@@ -16,6 +16,7 @@ from app.core.config import settings
 from app.core.db import SessionLocal, get_session
 from app.gmail.client import GmailApiClient
 from app.gmail.poller import run_poller
+from app.gmail.sender import run_sender
 from app.worker import run_worker
 
 logger = logging.getLogger(__name__)
@@ -36,32 +37,53 @@ def start_worker() -> asyncio.Task[None] | None:
     return asyncio.create_task(run_worker(SessionLocal, llm_client, settings.worker_poll_seconds))
 
 
+def gmail_org_id(setting: str, task: str) -> int | None:
+    """The brokerage that owns the inbox, or None with a warning if Gmail is not configured."""
+    if settings.gmail_org_id is None:
+        logger.warning("%s is on, but GMAIL_ORG_ID is missing: %s is not running", setting, task)
+        return None
+    if not settings.gmail_token_file.is_file():
+        logger.warning(
+            "%s is on, but the token file is missing: %s is not running. "
+            "Run python -m app.gmail.login from backend/, then restart the API",
+            setting,
+            task,
+        )
+        return None
+    return settings.gmail_org_id
+
+
 def start_poller() -> asyncio.Task[None] | None:
     """Start the Gmail poller if it is switched on and configured. The poller itself checks that
     the organization exists, so an unreachable database only delays it."""
     if not settings.gmail_poll_enabled:
         return None
-    if settings.gmail_org_id is None:
-        logger.warning(
-            "GMAIL_POLL_ENABLED is on, but GMAIL_ORG_ID is missing: the Gmail poller is not running"
-        )
-        return None
-    if not settings.gmail_token_file.is_file():
-        logger.warning(
-            "GMAIL_POLL_ENABLED is on, but the token file is missing: the Gmail poller is not "
-            "running. Run python -m app.gmail.login from backend/, then restart the API"
-        )
+    org_id = gmail_org_id("GMAIL_POLL_ENABLED", "the Gmail poller")
+    if org_id is None:
         return None
     client = GmailApiClient(settings.gmail_token_file)
     return asyncio.create_task(
-        run_poller(SessionLocal, client, settings.gmail_org_id, settings.gmail_poll_seconds)
+        run_poller(SessionLocal, client, org_id, settings.gmail_poll_seconds)
     )
+
+
+def start_sender() -> asyncio.Task[None] | None:
+    """Start the Gmail sender if it is switched on and configured."""
+    if not settings.gmail_send_enabled:
+        return None
+    org_id = gmail_org_id("GMAIL_SEND_ENABLED", "the Gmail sender")
+    if org_id is None:
+        return None
+    # Not the poller's client: its connection is not thread-safe.
+    client = GmailApiClient(settings.gmail_token_file)
+    return asyncio.create_task(run_sender(SessionLocal, client, org_id))
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Run the email worker and the Gmail poller for as long as the API runs."""
-    tasks = [task for task in (start_worker(), start_poller()) if task is not None]
+    """Run the email worker, the Gmail poller and the Gmail sender for as long as the API runs."""
+    started = (start_worker(), start_poller(), start_sender())
+    tasks = [task for task in started if task is not None]
     try:
         yield
     finally:
