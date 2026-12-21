@@ -12,7 +12,8 @@ A multi-tenant platform for freight brokerages. An AI agent reads carrier emails
 - ✅ Load and carrier APIs with tenant isolation tests
 - ✅ GitHub Actions CI (lint + tests on every PR)
 - ✅ AI email agent: tool calling (`find_load`, `get_carrier`, `check_rate_rules`, `draft_reply`), Pydantic validation, one retry, then a human review queue; never acts on unvalidated output
-- ✅ Next.js review queue (login, process, approve/reject)
+- ✅ Next.js review queue (login, approve/reject)
+- ✅ Automatic processing: a background worker runs the agent on every new email
 - ✅ Broker workspace: dashboard, loads and carriers pages
 - ✅ Model comparison: gpt-5.6-luna vs gpt-5.6-terra on 22 labeled emails (accuracy, consistency, latency, cost); reports in evals/results/
 - ⏳ Tradeoff memo for non-engineers
@@ -58,6 +59,7 @@ flowchart LR
 - Every model output is parsed with Pydantic and checked against the email: the offered rate and the load number must appear in it. Invalid output gets one retry with the error, then goes to the human review queue.
 - An unknown load or sender, low confidence, a provider error or too many steps also go to review, with a reason. Nothing is sent automatically.
 - Tools are bound to the email's organization in code: the model never supplies `org_id` and never sees a load's maximum rate.
+- The background worker takes the oldest pending email with `FOR UPDATE SKIP LOCKED`, so several workers can run at once without processing the same email twice, and an email whose worker stops halfway stays pending.
 - A human approves or rejects every draft, and the app records who did it and when.
 - Deterministic guardrails, found by the model comparison, keep the cheaper model safe: a load reference is found with or without a prefix such as "LD-" or "Load no.", an email that mentions several of the brokerage's loads, or an offer that looks per mile or far below the posted rate, goes to review with its decision cleared, so approving it books nothing, and a load number never counts as a price.
 
@@ -88,6 +90,7 @@ python3 -c "import secrets; print(secrets.token_urlsafe(32))"
 Edit `.env`:
 - Set `JWT_SECRET_KEY` to the value printed above.
 - Replace `change-me` with one password in `POSTGRES_PASSWORD`, `DATABASE_URL` and `TEST_DATABASE_URL`. Use only letters and numbers, because it is part of a URL.
+- To run the agent on every new email automatically, set `AUTO_PROCESS_EMAILS=true`, `OPENAI_API_KEY` and `OPENAI_MODEL`. This calls OpenAI and costs money, also for emails that are already pending.
 
 **2. Start Postgres** (from the repo root)
 

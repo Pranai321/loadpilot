@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useState } from "react";
 
-import { approveEmail, getEmail, processEmail, rejectEmail } from "@/lib/api";
+import { approveEmail, getEmail, rejectEmail } from "@/lib/api";
+import { REFRESH_MS, startPolling } from "@/lib/poll";
 import type { EmailDetail as EmailDetailData } from "@/lib/types";
 
 import { formatTime } from "./EmailList";
@@ -32,28 +33,27 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 export function EmailDetail({ emailId, onChanged }: EmailDetailProps) {
   const [email, setEmail] = useState<EmailDetailData | null>(null);
-  const [draft, setDraft] = useState("");
+  // What the broker typed, or null while the reply is unedited. A refresh never changes it.
+  const [draft, setDraft] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // The parent remounts this component (key=emailId) when the selection changes.
+  // The parent remounts this component (key=emailId) when the selection changes, which resets
+  // the draft, the rejection reason and the reject form.
   useEffect(() => {
-    let cancelled = false;
-    getEmail(emailId)
-      .then((loaded) => {
-        if (cancelled) return;
-        setEmail(loaded);
-        setDraft(loaded.draft_reply ?? "");
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) setError(errorMessage(err));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [emailId]);
+    // Stopped during an action, so an older response cannot replace the action's result.
+    if (busy) return;
+    return startPolling({
+      load: () => getEmail(emailId),
+      refreshMs: REFRESH_MS,
+      onData: setEmail,
+      // Shown only until the email has loaded once; later the next refresh tries again.
+      onError: (err) => setLoadError(errorMessage(err)),
+    });
+  }, [emailId, busy]);
 
   async function run(action: () => Promise<EmailDetailData>) {
     setBusy(true);
@@ -61,7 +61,7 @@ export function EmailDetail({ emailId, onChanged }: EmailDetailProps) {
     try {
       const updated = await action();
       setEmail(updated);
-      setDraft(updated.draft_reply ?? "");
+      setDraft(null);
       setRejecting(false);
       setReason("");
       onChanged();
@@ -75,13 +75,14 @@ export function EmailDetail({ emailId, onChanged }: EmailDetailProps) {
   if (email === null) {
     return (
       <div className="card p-8 text-sm text-slate-400">
-        {error ? <p className="text-red-700">{error}</p> : "Loading…"}
+        {loadError ? <p className="text-red-700">{loadError}</p> : "Loading…"}
       </div>
     );
   }
 
   const reviewable = REVIEWABLE.has(email.status);
-  const replyText = draft.trim() || undefined;
+  const shownDraft = draft ?? email.draft_reply ?? "";
+  const replyText = shownDraft.trim() || undefined;
 
   return (
     <div className="card divide-y divide-slate-100">
@@ -176,7 +177,7 @@ export function EmailDetail({ emailId, onChanged }: EmailDetailProps) {
           <span className="text-sm font-bold text-slate-900">Draft reply</span>
           <textarea
             rows={6}
-            value={draft}
+            value={shownDraft}
             onChange={(event) => setDraft(event.target.value)}
             disabled={!reviewable || busy}
             placeholder={reviewable ? "Write or edit the reply before approving." : "No draft."}
@@ -223,14 +224,7 @@ export function EmailDetail({ emailId, onChanged }: EmailDetailProps) {
         ) : (
           <div className="flex flex-wrap gap-2">
             {email.status === "pending" && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => run(() => processEmail(email.id))}
-                className="btn-primary"
-              >
-                {busy ? "Processing…" : "Process"}
-              </button>
+              <p className="text-sm text-slate-500">Waiting for the agent to read this email...</p>
             )}
             {reviewable && (
               <>
