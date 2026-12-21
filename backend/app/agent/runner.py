@@ -57,10 +57,9 @@ class Draft:
     carrier: Carrier
     load: Load
     rates: rules.RateDecision
-    # Set when the draft is valid but a person must still handle the email.
+    # Set when a guard stops a valid draft: a person must handle the email. Only the reply text
+    # and the carrier are kept, so approving books nothing.
     review_reason: str | None = None
-    # The email is about several loads: only the reply text is kept, so approving books nothing.
-    several_loads: bool = False
 
 
 def email_prompt(email: InboundEmail) -> str:
@@ -200,7 +199,7 @@ class AgentRun:
             )
         check_reply(result, rates, load_numbers)
 
-        # The draft is valid but a person must check it; it is kept for the reviewer.
+        # The draft is valid but a person must handle the email; only its text is kept.
         review_reason = None
         if len(mentioned) > 1:
             # The agent handles one load per email.
@@ -216,7 +215,6 @@ class AgentRun:
             load=load,
             rates=rates,
             review_reason=review_reason,
-            several_loads=len(mentioned) > 1,
         )
 
 
@@ -253,9 +251,9 @@ async def process_email(session: AsyncSession, email: InboundEmail, llm_client: 
 
     email.carrier_id = draft.carrier.id
     email.draft_reply = draft.result.reply_text
-    if draft.several_loads:
-        # The text stays as a suggestion. Without a decision or load, approving books nothing,
-        # and the broker handles each load by hand.
+    if draft.review_reason is not None:
+        # Several loads, or a rate in doubtful units. The text stays as a suggestion. Without a
+        # decision or load, approving books nothing, and the broker handles the email by hand.
         email.status = "needs_review"
         email.review_reason = draft.review_reason
         return
@@ -264,10 +262,7 @@ async def process_email(session: AsyncSession, email: InboundEmail, llm_client: 
     email.offered_rate = draft.result.offered_rate
     email.decision = draft.rates.decision
     email.counter_rate = draft.rates.counter_rate
-    if draft.review_reason is not None:
-        email.status = "needs_review"
-        email.review_reason = draft.review_reason
-    elif draft.result.confidence < MIN_CONFIDENCE:
+    if draft.result.confidence < MIN_CONFIDENCE:
         # The draft is kept so the reviewer can start from it.
         email.status = "needs_review"
         email.review_reason = f"Low confidence ({draft.result.confidence:.2f}); check the draft"

@@ -696,6 +696,35 @@ async def test_approving_an_email_about_two_loads_books_nothing(
     }
 
 
+@pytest.mark.parametrize(
+    ("amount", "body"),
+    [
+        (2.40, "We can run 4521 at $2.40/mile, 850 miles."),
+        (899, "Load 4521: we can do $899."),
+    ],
+)
+async def test_approving_an_email_with_doubtful_units_books_nothing(
+    client: AsyncClient, org_a: dict[str, str], ids: dict[str, int], amount: float, body: str
+) -> None:
+    use_fake(lookups(offered_rate=amount), draft(offered_rate=amount, confidence=1.0))
+    email = await process_new_email(client, org_a, body=body)
+    assert email["status"] == "needs_review"
+
+    response = await client.post(
+        f"/api/emails/{email['id']}/approve",
+        json={"reply_text": "What is your flat rate?"},
+        headers=org_a,
+    )
+
+    assert response.status_code == 200
+    approved = response.json()
+    assert approved["status"] == "approved"
+    assert approved["draft_reply"] == "What is your flat rate?"
+    load = (await client.get(f"/api/loads/{ids['load_id']}", headers=org_a)).json()
+    assert load["status"] == "open"
+    assert load["carrier_id"] is None
+
+
 async def test_prefixed_and_plain_reference_count_as_two_loads(
     client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
 ) -> None:
@@ -757,7 +786,7 @@ async def test_load_number_is_not_an_offer(
     assert fake.script == []
 
 
-async def test_per_mile_rate_needs_review_and_keeps_the_draft(
+async def test_per_mile_rate_needs_review_and_keeps_only_the_draft_text(
     client: AsyncClient, org_a: dict[str, str], ids: dict[str, int]
 ) -> None:
     use_fake(lookups(offered_rate=2.40), draft(offered_rate=2.40, confidence=1.0))
@@ -766,9 +795,12 @@ async def test_per_mile_rate_needs_review_and_keeps_the_draft(
 
     assert email["status"] == "needs_review"
     assert email["review_reason"] == "Rate looks per mile, not a flat rate; check the units"
-    assert email["offered_rate"] == "2.40"
-    assert email["decision"] == "accept"
     assert email["draft_reply"] == reply_text(2.40)
+    assert email["carrier_id"] == ids["carrier_id"]
+    assert email["load_id"] is None
+    assert email["decision"] is None
+    assert email["offered_rate"] is None
+    assert email["counter_rate"] is None
 
 
 @pytest.mark.parametrize(
@@ -793,7 +825,17 @@ async def test_offer_far_below_the_posted_rate_needs_review(
 
     assert email["status"] == status
     assert email["review_reason"] == review_reason
-    assert email["decision"] == "accept"
+    assert email["draft_reply"] == reply_text(amount)
+    assert email["carrier_id"] == ids["carrier_id"]
+    assert email["counter_rate"] is None
+    if status == "drafted":
+        assert email["decision"] == "accept"
+        assert email["offered_rate"] == f"{amount}.00"
+        assert email["load_id"] == ids["load_id"]
+    else:
+        assert email["decision"] is None
+        assert email["offered_rate"] is None
+        assert email["load_id"] is None
 
 
 async def test_units_check_comes_before_low_confidence(
