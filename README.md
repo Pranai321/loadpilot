@@ -21,13 +21,13 @@ A multi-tenant platform for freight brokerages. An AI agent reads carrier emails
 - ✅ Broker workspace: dashboard, loads and carriers pages
 - ✅ Model comparison: gpt-5.6-luna vs gpt-5.6-terra on 22 labeled emails (accuracy, consistency, latency, cost); reports in evals/results/
 - ⏳ Tradeoff memo for non-engineers
-- ⏳ Deploy to GCP Cloud Run + Cloud SQL
+- ✅ Deployed on GCP: Cloud Run (backend with worker, poller and sender; frontend), Cloud SQL, Secret Manager
 
 ✅ done, ⏳ planned
 
 ## Architecture
 
-Everything shown exists today. Deployment to GCP is planned.
+Everything shown exists today and runs on Google Cloud Run with Cloud SQL.
 
 ```mermaid
 flowchart LR
