@@ -1,0 +1,19 @@
+# Builds the frontend image and pushes it to Artifact Registry. _API_URL is the backend's
+# Cloud Run URL; Next.js puts it into the browser code at build time. From the repo root:
+#   gcloud builds submit frontend --config deploy/cloudbuild-frontend.yaml \
+#     --substitutions=_TAG=$(git rev-parse --short HEAD),_API_URL=https://BACKEND_URL
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --platform=linux/amd64
+      - --build-arg=NEXT_PUBLIC_API_URL=${_API_URL}
+      - --tag=us-central1-docker.pkg.dev/$PROJECT_ID/loadpilot/frontend:${_TAG}
+      - .
+images:
+  - us-central1-docker.pkg.dev/$PROJECT_ID/loadpilot/frontend:${_TAG}
+substitutions:
+  _TAG: manual
+  _API_URL: ""
+options:
+  logging: CLOUD_LOGGING_ONLY

@@ -1,0 +1,16 @@
+# Builds the backend image and pushes it to Artifact Registry. From the repo root:
+#   gcloud builds submit backend --config deploy/cloudbuild-backend.yaml \
+#     --substitutions=_TAG=$(git rev-parse --short HEAD)
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args:
+      - build
+      - --platform=linux/amd64
+      - --tag=us-central1-docker.pkg.dev/$PROJECT_ID/loadpilot/backend:${_TAG}
+      - .
+images:
+  - us-central1-docker.pkg.dev/$PROJECT_ID/loadpilot/backend:${_TAG}
+substitutions:
+  _TAG: manual
+options:
+  logging: CLOUD_LOGGING_ONLY
