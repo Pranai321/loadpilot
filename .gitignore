@@ -238,3 +238,6 @@ Dockerfile.md
 
 # macOS Finder files
 .DS_Store
+
+# Real Cloud Run environment values (the example is committed)
+deploy/backend.env.yaml

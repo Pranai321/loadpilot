@@ -159,6 +159,23 @@ Frontend lint and type check, from the repo root:
 cd frontend && npm run lint && npx tsc --noEmit
 ```
 
+## Deploy to Google Cloud
+
+What runs where:
+- **Backend** on Cloud Run with exactly one instance (min 1, max 1) and CPU always allocated, because the same process runs the email worker, the Gmail poller and the Gmail sender.
+- **Frontend** on Cloud Run, as a Next.js standalone server.
+- **Database** on Cloud SQL (Postgres 16), reached through the Cloud SQL Unix socket: `DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@/DBNAME?host=/cloudsql/PROJECT:REGION:INSTANCE`.
+- **Secrets** in Secret Manager: `DATABASE_URL`, `JWT_SECRET_KEY` and `OPENAI_API_KEY` as environment variables, and the Gmail token as a read-only file at `/secrets/gmail/gmail_token.json`. Other settings come from `deploy/backend.env.yaml` (copy `deploy/backend.env.example.yaml`; the real file is gitignored).
+
+Order:
+1. Create the Artifact Registry repository, the database and its user, the secrets and the backend's service account (Cloud SQL Client and Secret Manager Secret Accessor only).
+2. Build the backend image: `gcloud builds submit backend --config deploy/cloudbuild-backend.yaml --substitutions=_TAG=<git sha>`. Cloud Build builds for linux/amd64, which Cloud Run needs.
+3. Run the migrations: a Cloud Run job with the backend image runs `alembic upgrade head` against Cloud SQL. Run it again after every deploy that adds a migration.
+4. Deploy the backend, then build the frontend with the backend's URL (`_API_URL`, read at build time) and deploy it.
+5. Set `CORS_ORIGINS` on the backend to the frontend's URL.
+
+Logs from the worker, poller and sender go to stdout, so they appear in Cloud Run logs.
+
 ## API so far
 
 | Method | Path | Auth | What it does |
